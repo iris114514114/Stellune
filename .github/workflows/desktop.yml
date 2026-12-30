@@ -134,6 +134,10 @@ jobs:
       - name: cargo build --release
         run: cargo build --release
 
+      - name: Build Windows Bluetooth companion
+        shell: pwsh
+        run: ./windows/ble/build.ps1
+
       - name: Collect airwand.exe
         run: |
           mkdir -p dist
@@ -147,6 +151,7 @@ jobs:
           name: airwand-windows
           path: |
             desktop/dist/airwand-windows-x64.exe
+            desktop/dist/AirWandBLE.exe
             desktop/dist/firewall-windows.ps1
           if-no-files-found: error
           retention-days: 30

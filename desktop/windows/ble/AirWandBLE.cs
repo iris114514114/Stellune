@@ -11,6 +11,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 
@@ -19,6 +20,9 @@ using Windows.Devices.Bluetooth.GenericAttributeProfile;
 internal sealed class AirWandBLE : ApplicationContext
 {
     const int Port = 47821;
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string StartupName = "AirWand";
+    static readonly string StartupCommand = "\"" + Application.ExecutablePath + "\"";
     const string ServiceId = "2ec74320-59a0-47fc-a56f-f1c31118e533";
     const string ChannelId = "2ec74321-59a0-47fc-a56f-f1c31118e533";
     static readonly string LogPath = Path.Combine(
@@ -35,11 +39,21 @@ internal sealed class AirWandBLE : ApplicationContext
     TcpClient pairing;
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        if (args.Length == 1 && (args[0] == "--enable-startup" || args[0] == "--disable-startup"))
+        {
+            SetStartup(args[0] == "--enable-startup");
+            return;
+        }
+        var directory = AppDomain.CurrentDomain.BaseDirectory;
+        var agent = Path.Combine(directory, "airwand.exe");
+        if (!File.Exists(agent)) agent = Path.Combine(directory, "airwand-windows-x64.exe");
         bool first;
         using (var mutex = new Mutex(true, @"Local\AirWandBLE", out first))
         {
+            if (File.Exists(agent) && !Process.GetProcessesByName(Path.GetFileNameWithoutExtension(agent)).Any())
+                Process.Start(agent);
             if (!first) return;
             Application.EnableVisualStyles();
             Application.Run(new AirWandBLE());
@@ -49,12 +63,33 @@ internal sealed class AirWandBLE : ApplicationContext
     AirWandBLE()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
-        tray.Icon = SystemIcons.Application;
+        tray.Icon = SystemIcons.Information;
         tray.Text = "AirWand BLE";
         tray.ContextMenuStrip = new ContextMenuStrip();
+        var startup = new ToolStripMenuItem("开机自启 / Start at sign-in");
+        tray.ContextMenuStrip.Items.Add(startup);
+        tray.ContextMenuStrip.Opening += (s, e) => {
+            using (var key = Registry.CurrentUser.OpenSubKey(RunKey))
+                startup.Checked = key != null && StartupCommand.Equals(key.GetValue(StartupName));
+        };
+        startup.Click += (s, e) => {
+            try { SetStartup(!startup.Checked); }
+            catch (Exception error) { tray.ShowBalloonTip(5000, "AirWand", error.Message, ToolTipIcon.Error); }
+        };
+        tray.ContextMenuStrip.Items.Add(new ToolStripSeparator());
         tray.ContextMenuStrip.Items.Add("Stop Bluetooth", null, (s, e) => ExitThread());
         tray.Visible = true;
         Application.Idle += Start;
+    }
+
+    static void SetStartup(bool enabled)
+    {
+        using (var key = Registry.CurrentUser.CreateSubKey(RunKey))
+        {
+            if (enabled) key.SetValue(StartupName, StartupCommand);
+            else if (StartupCommand.Equals(key.GetValue(StartupName)))
+                key.DeleteValue(StartupName, false);
+        }
     }
 
     static void Log(string message)
@@ -89,9 +124,6 @@ internal sealed class AirWandBLE : ApplicationContext
         Application.Idle -= Start;
         try
         {
-            var exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "airwand.exe");
-            if (!Process.GetProcessesByName("airwand").Any() && File.Exists(exe))
-                Process.Start(exe);
             var service = await Run(GattServiceProvider.CreateAsync(new Guid(ServiceId)));
             if (service.Error != BluetoothError.Success) throw new Exception(service.Error.ToString());
             provider = service.ServiceProvider;
@@ -106,10 +138,10 @@ internal sealed class AirWandBLE : ApplicationContext
             channel.WriteRequested += OnWrite;
             channel.SubscribedClientsChanged += OnSubscribers;
             provider.AdvertisementStatusChanged += (s, e) => Log("BLE " + e.Status + " " + e.Error);
+            Log("Advertising requested");
             provider.StartAdvertising(new GattServiceProviderAdvertisingParameters {
                 IsConnectable = true, IsDiscoverable = true
             });
-            Log("Advertising requested");
         }
         catch (Exception e)
         {

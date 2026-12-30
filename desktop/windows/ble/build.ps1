@@ -12,5 +12,5 @@ $refs = @(
   "$metadata\Windows.Networking.winmd"
 ) | ForEach-Object { "/reference:$_" }
 [IO.Directory]::CreateDirectory((Split-Path -Parent $Output)) | Out-Null
-& "$runtime\csc.exe" /nologo /target:winexe /optimize+ /platform:x64 "/out:$Output" $refs "$PSScriptRoot\AirWandBLE.cs"
+& "$runtime\csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 "/out:$Output" $refs "$PSScriptRoot\AirWandBLE.cs"
 if ($LASTEXITCODE) { throw "AirWand BLE build failed" }
