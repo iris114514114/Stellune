@@ -155,7 +155,9 @@ class BleLink {
     _closed = true;
     unawaited(_incoming.close());
     try {
-      await _notifications?.cancel();
+      await _notifications?.cancel().timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      // Still release the GATT connection if notification teardown stalls.
     } finally {
       await _connection?.cancel();
     }

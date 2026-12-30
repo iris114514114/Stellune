@@ -1,0 +1,111 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:airwand/net/ble.dart';
+import 'package:airwand/net/control.dart';
+import 'package:airwand/net/hosts.dart';
+import 'package:airwand/net/protocol.dart';
+import 'package:cryptography/cryptography.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _SlowDisconnect extends BleLink {
+  _SlowDisconnect() : super('test');
+  final finish = Completer<void>();
+  bool closing = false;
+
+  @override
+  Future<void> open() async {}
+
+  @override
+  Future<void> send(List<int> bytes) async {}
+
+  @override
+  Future<void> close() async {
+    closing = true;
+    await finish.future;
+    await super.close();
+  }
+}
+
+void main() {
+  late RawDatagramSocket server;
+  late PairedHost pc;
+  late ControlClient client;
+  late _SlowDisconnect ble;
+  late Set<int> ports;
+  late bool dropFirstPort;
+
+  setUp(() async {
+    server = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    ble = _SlowDisconnect();
+    client = ControlClient(deviceId: Uint8List(16), createBle: (_) => ble);
+    pc = PairedHost(
+      id: 'a' * 32,
+      name: 'PC',
+      os: HostOs.windows,
+      address: server.address.address,
+      port: server.port,
+      bleId: 'test',
+      key: Uint8List(32),
+      pairedAt: DateTime.now(),
+    );
+    final key = SecretKey(pc.key);
+    ports = {};
+    dropFirstPort = false;
+    server.listen((event) async {
+      if (event != RawSocketEvent.read) return;
+      final d = server.receive();
+      if (d == null) return;
+      final ping =
+          await openPacket(d.data, key: key, expectDeviceId: client.deviceId);
+      if (ping == null || ping.type != MsgType.ping) return;
+      ports.add(d.port);
+      if (dropFirstPort && d.port == ports.first) return;
+      final payload = ByteData(5)
+        ..setUint32(0, ping.seq)
+        ..setUint8(4, 1);
+      final reply = await sealPacket(
+          deviceId: client.deviceId,
+          key: key,
+          session: 7,
+          seq: ping.seq,
+          type: MsgType.pong,
+          payload: payload.buffer.asUint8List());
+      server.send(reply, d.address, d.port);
+    });
+  });
+
+  tearDown(() {
+    ble.finish.complete();
+    client.dispose();
+    server.close();
+  });
+
+  Future<void> waitForWifi({int seconds = 2}) async {
+    final firstPong = client.latency.first;
+    await client.retarget(pc);
+    await firstPong.timeout(Duration(seconds: seconds));
+    expect(client.state, LinkState.connected);
+  }
+
+  test('Wi-Fi can reconnect before CoreBluetooth finishes disconnecting',
+      () async {
+    await client.connect(pc);
+    await client.latency.first.timeout(const Duration(seconds: 2));
+    await client.retarget(pc.copyWith(useBle: true));
+    await waitForWifi();
+    expect(ble.closing, isTrue);
+    expect(ports, hasLength(2));
+  });
+
+  test('lost Wi-Fi automatically retries with a new UDP socket', () async {
+    dropFirstPort = true;
+    final states = <LinkState>[];
+    client.addListener(() => states.add(client.state));
+    await client.connect(pc);
+    await waitForWifi(seconds: 9);
+    expect(states, contains(LinkState.lost));
+    expect(ports, hasLength(2));
+  });
+}

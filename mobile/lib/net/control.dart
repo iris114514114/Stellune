@@ -1,6 +1,6 @@
 // Encrypted UDP control channel (PROTOCOL.md §3).
 //
-// One RawDatagramSocket per app. PONGs arrive on the same socket.
+// One RawDatagramSocket per Wi-Fi connection. PONGs arrive on the same socket.
 // High-rate messages (MOVE, SCROLL, AIM) are coalesced to one packet per
 // vsync (120 Hz on 120 Hz phones): calls made inside a frame (the trackpad
 // engine already coalesces per frame) go out in a microtask of that same
@@ -26,9 +26,11 @@ import 'protocol.dart';
 enum LinkState { idle, connecting, connected, lost }
 
 class ControlClient extends ChangeNotifier {
-  ControlClient({required this.deviceId});
+  ControlClient({required this.deviceId, BleLink Function(String)? createBle})
+      : _createBle = createBle ?? BleLink.new;
 
   final Uint8List deviceId;
+  final BleLink Function(String) _createBle;
 
   /// Fallback when no vsync arrives (app idle, no frames scheduled).
   static const Duration _flushFallback = Duration(milliseconds: 12);
@@ -38,7 +40,6 @@ class ControlClient extends ChangeNotifier {
   bool _bleReady = false;
   Timer? _retry;
   StreamSubscription<RawSocketEvent>? _socketSub;
-  Future<RawDatagramSocket?>? _binding;
 
   PairedHost? _host;
   InternetAddress? _target;
@@ -95,6 +96,7 @@ class ControlClient extends ChangeNotifier {
     }
     _stopPinging();
     _closeBle();
+    _retireSocket();
     _host = host;
     _key = SecretKey(List<int>.of(host.key));
     _target = null;
@@ -110,15 +112,16 @@ class ControlClient extends ChangeNotifier {
       return;
     }
     final target = await _resolve(host.address);
-    if (_session != session || _host == null) return;
+    if (_session != session || _host == null || _disposed) return;
     _target = target;
-    await _ensureSocket();
-    if (!_suspended && _session == session && _host != null) _startPinging();
+    if (!_suspended) _startPinging();
   }
 
   Future<void> _connectBle(String id) async {
-    final link = _ble = BleLink(id);
-    link.incoming.listen(_onPacket, onDone: () => _lostBle(link));
+    final link = _ble = _createBle(id);
+    link.incoming.listen((bytes) {
+      if (_ble == link) _onPacket(bytes);
+    }, onDone: () => _lostBle(link));
     try {
       await link.open().timeout(const Duration(seconds: 20));
       if (_ble != link || link.closed) return;
@@ -147,8 +150,12 @@ class ControlClient extends ChangeNotifier {
     _ble = null;
     _bleReady = false;
     if (old != null) {
-      _chain = _chain.then((_) => old.close()).catchError((Object error) {
-        debugPrint('AirWand BLE disconnect: $error');
+      // Start the disconnect after BYE, but never make UDP wait for
+      // CoreBluetooth to finish cancelling a subscription.
+      _chain = _chain.then((_) {
+        unawaited(old.close().catchError((Object error) {
+          debugPrint('AirWand BLE disconnect: $error');
+        }));
       });
     }
   }
@@ -175,6 +182,7 @@ class ControlClient extends ChangeNotifier {
     _stopPinging();
     _sendBye();
     _closeBle();
+    _retireSocket();
     _setState(LinkState.idle);
   }
 
@@ -191,6 +199,7 @@ class ControlClient extends ChangeNotifier {
     _stopPinging();
     _sendBye();
     _closeBle();
+    _retireSocket();
     _host = null;
     _key = null;
     _target = null;
@@ -323,8 +332,12 @@ class ControlClient extends ChangeNotifier {
     _ping();
     _pingTimer = Timer.periodic(Proto.pingInterval, (_) {
       _pingTicks++;
-      _ping();
       _checkLiveness();
+      if (_state == LinkState.lost && _host?.useBle == false &&
+          _pingTicks % 5 == 0) {
+        _retireSocket();
+      }
+      _ping();
     });
   }
 
@@ -386,7 +399,7 @@ class ControlClient extends ChangeNotifier {
     final port = host.port;
     _chain = _chain.then((_) async {
       try {
-        if (link != null && link.closed) return;
+        if (link != null && (link.closed || (link != _ble && type != MsgType.bye))) return;
         final packet = await sealPacket(
           deviceId: deviceId,
           key: key,
@@ -399,7 +412,13 @@ class ControlClient extends ChangeNotifier {
           await link.send(packet).timeout(const Duration(seconds: 2));
         } else {
           final socket = await _ensureSocket();
-          socket?.send(packet, target!, port);
+          if (socket == null) return;
+          try {
+            socket.send(packet, target!, port);
+          } on SocketException {
+            _closeSocket(socket);
+            rethrow;
+          }
         }
       } catch (e) {
         if (link != null) _lostBle(link);
@@ -409,30 +428,41 @@ class ControlClient extends ChangeNotifier {
     return seq;
   }
 
-  Future<RawDatagramSocket?> _ensureSocket() {
-    final existing = _socket;
-    if (existing != null) return Future<RawDatagramSocket?>.value(existing);
-    return _binding ??= () async {
-      try {
-        final s = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-        _socket = s;
-        _socketSub = s.listen(_onSocketEvent, onError: (Object e) {
-          debugPrint('AirWand control socket error: $e');
-        });
-        return s;
-      } catch (e) {
-        debugPrint('AirWand: could not open UDP socket: $e');
-        return null;
-      } finally {
-        _binding = null;
-      }
-    }();
+  // Socket creation and retirement are serialized with sends, including BYE.
+  void _retireSocket() {
+    _chain = _chain.then((_) {
+      final socket = _socket;
+      if (socket != null) _closeSocket(socket);
+    });
   }
 
-  void _onSocketEvent(RawSocketEvent event) {
+  void _closeSocket(RawDatagramSocket socket) {
+    if (_socket != socket) return;
+    _socket = null;
+    unawaited(_socketSub?.cancel());
+    _socketSub = null;
+    socket.close();
+  }
+
+  Future<RawDatagramSocket?> _ensureSocket() async {
+    if (_socket != null) return _socket;
+    final s = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    _socket = s;
+    _socketSub = s.listen((event) => _onSocketEvent(s, event),
+        onDone: () => _closeSocket(s), onError: (Object e) {
+      debugPrint('AirWand control socket error: $e');
+      _closeSocket(s);
+    });
+    return s;
+  }
+
+  void _onSocketEvent(RawDatagramSocket s, RawSocketEvent event) {
+    if (_socket != s) return;
+    if (event == RawSocketEvent.closed || event == RawSocketEvent.readClosed) {
+      _closeSocket(s);
+      return;
+    }
     if (event != RawSocketEvent.read) return;
-    final s = _socket;
-    if (s == null) return;
     while (true) {
       final d = s.receive();
       if (d == null) break;
@@ -502,12 +532,7 @@ class ControlClient extends ChangeNotifier {
     _closeBle();
     _flushTimer?.cancel();
     _disposed = true;
-    final s = _socket;
-    // Let the BYE leave before closing.
-    _chain.whenComplete(() {
-      _socketSub?.cancel();
-      s?.close();
-    });
+    _retireSocket();
     _latency.close();
     super.dispose();
   }
