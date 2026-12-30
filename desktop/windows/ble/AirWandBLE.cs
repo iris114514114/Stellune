@@ -35,6 +35,11 @@ internal sealed class AirWandBLE : ApplicationContext
     GattServiceProvider provider;
     GattLocalCharacteristic channel;
     GattSubscribedClient client;
+    BluetoothLEDevice radio;
+    BluetoothLEPreferredConnectionParametersRequest preference;
+    readonly Stopwatch arrivals = new Stopwatch();
+    int samples, bursts, gaps, reports;
+    double totalMs, maxMs;
     UdpClient control;
     TcpClient pairing;
 
@@ -163,8 +168,12 @@ internal sealed class AirWandBLE : ApplicationContext
             udp.Connect(IPAddress.Loopback, Port);
             client = next;
             control = udp;
-            Log("BLE subscribed");
+            Log("BLE subscribed, notify bytes=" + next.MaxNotificationSize);
+            arrivals.Reset();
+            samples = bursts = gaps = reports = 0;
+            totalMs = maxMs = 0;
             ReceiveReplies(udp, next);
+            PreferFastConnection(next);
         }
         catch (Exception e) { Log("Subscription: " + e.Message); }
         finally { writes.Release(); }
@@ -173,6 +182,70 @@ internal sealed class AirWandBLE : ApplicationContext
     static bool SamePeer(GattSubscribedClient peer, GattSession session)
     {
         return peer.Session.DeviceId.Id == session.DeviceId.Id;
+    }
+
+    // Hold the preference only while this phone is subscribed. The central
+    // ultimately chooses the interval. Unsupported drivers keep their defaults.
+    async void PreferFastConnection(GattSubscribedClient peer)
+    {
+        BluetoothLEDevice device = null;
+        try
+        {
+            device = await Run(BluetoothLEDevice.FromIdAsync(peer.Session.DeviceId.Id));
+            if (device == null) { Log("BLE parameters unavailable"); return; }
+            await writes.WaitAsync();
+            try
+            {
+                if (client != peer) return;
+                radio = device;
+                device = null;
+                ReportInterval(radio);
+                radio.ConnectionParametersChanged += ParametersChanged;
+                preference = radio.RequestPreferredConnectionParameters(
+                    BluetoothLEPreferredConnectionParameters.ThroughputOptimized);
+                Log("BLE throughput request " + preference.Status);
+            }
+            finally { writes.Release(); }
+        }
+        catch (Exception e) { Log("BLE preference unavailable: " + e.HResult.ToString("X")); }
+        finally { if (device != null) device.Dispose(); }
+    }
+
+    void ParametersChanged(BluetoothLEDevice device, object args)
+    {
+        if (device == radio) ReportInterval(device);
+    }
+
+    static void ReportInterval(BluetoothLEDevice device)
+    {
+        try
+        {
+            var p = device.GetConnectionParameters();
+            Log("BLE interval ms=" + p.ConnectionInterval * 1.25 + " latency events=" + p.ConnectionLatency);
+        }
+        catch (Exception) { /* Telemetry is optional. */ }
+    }
+
+    // Sample only timing, never packet contents. Exclude idle time and
+    // keep disk I/O off the GATT write path.
+    void RecordArrival()
+    {
+        if (reports >= 3) return;
+        double ms = arrivals.Elapsed.TotalMilliseconds;
+        bool started = arrivals.IsRunning;
+        arrivals.Restart();
+        if (!started || ms > 150) return;
+        totalMs += ms;
+        maxMs = Math.Max(maxMs, ms);
+        if (ms < 3) bursts++;
+        if (ms > 25) gaps++;
+        if (++samples < 120) return;
+        string report = String.Format("BLE 120 gaps avg={0:F1}ms max={1:F1}ms under3={2} over25={3}",
+                                      totalMs / samples, maxMs, bursts, gaps);
+        ThreadPool.QueueUserWorkItem(_ => Log(report));
+        reports++;
+        totalMs = maxMs = 0;
+        samples = bursts = gaps = 0;
     }
 
     // Bits 7/6 delimit messages, bit 5 selects TCP pairing, low 5 bits
@@ -229,6 +302,7 @@ internal sealed class AirWandBLE : ApplicationContext
         }
         if (data.Length < 56 || data[0] != 'O' || data[1] != 'B') return false;
         control.Send(data, data.Length);
+        RecordArrival();
         return true;
     }
 
@@ -305,6 +379,15 @@ internal sealed class AirWandBLE : ApplicationContext
     void Reset()
     {
         client = null;
+        if (radio != null)
+        {
+            var previous = radio;
+            radio = null;
+            try { previous.ConnectionParametersChanged -= ParametersChanged; } catch (Exception) { }
+            if (preference != null) preference.Dispose();
+            preference = null;
+            previous.Dispose();
+        }
         var udp = control;
         control = null;
         if (udp != null) udp.Close();
