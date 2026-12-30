@@ -192,6 +192,7 @@ if (Test-Path $plistPath) {
   $dirty = $false
 
   $dirty = (Set-PlistNode $doc $dict 'CFBundleDisplayName' (New-PlistString $doc 'AirWand')) -or $dirty
+  $dirty = (Set-PlistNode $doc $dict 'NSBluetoothAlwaysUsageDescription' (New-PlistString $doc 'AirWand connects to nearby Windows PCs for Bluetooth trackpad and keyboard control.')) -or $dirty
   $dirty = (Set-PlistNode $doc $dict 'NSLocalNetworkUsageDescription' (New-PlistString $doc 'AirWand finds your computers on this Wi-Fi network and sends your trackpad, keyboard and media controls to them.')) -or $dirty
 
   $services = @()

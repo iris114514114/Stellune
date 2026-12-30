@@ -19,6 +19,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier, debugPrint;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 
+import 'ble.dart';
 import 'hosts.dart';
 import 'protocol.dart';
 
@@ -33,6 +34,9 @@ class ControlClient extends ChangeNotifier {
   static const Duration _flushFallback = Duration(milliseconds: 12);
 
   RawDatagramSocket? _socket;
+  BleLink? _ble;
+  bool _bleReady = false;
+  Timer? _retry;
   StreamSubscription<RawSocketEvent>? _socketSub;
   Future<RawDatagramSocket?>? _binding;
 
@@ -82,14 +86,15 @@ class ControlClient extends ChangeNotifier {
   /// Starts talking to [host] with a fresh session (seq restarts at 1).
   Future<void> connect(PairedHost host) async {
     final sameHost = _host?.id == host.id;
-    if (sameHost && _sameEndpoint(host) && _state != LinkState.idle) {
+    if (sameHost && _sameEndpoint(host) && isConnected && identical(_host?.key, host.key)) {
       _host = host;
       return;
     }
-    if (_host != null && !sameHost) {
+    if (_host != null) {
       _sendBye(); // captured with the old host's key/address/session
     }
     _stopPinging();
+    _closeBle();
     _host = host;
     _key = SecretKey(List<int>.of(host.key));
     _target = null;
@@ -99,27 +104,69 @@ class ControlClient extends ChangeNotifier {
     _lastPongUs = null;
     _latencyMs = null;
     _setState(LinkState.connecting);
+    final session = _session;
+    if (host.useBle) {
+      if (!_suspended) await _connectBle(host.bleId!);
+      return;
+    }
     final target = await _resolve(host.address);
-    if (_host?.id != host.id) return; // switched again meanwhile
+    if (_session != session || _host == null) return;
     _target = target;
     await _ensureSocket();
-    if (!_suspended && _host?.id == host.id) _startPinging();
+    if (!_suspended && _session == session && _host != null) _startPinging();
+  }
+
+  Future<void> _connectBle(String id) async {
+    final link = _ble = BleLink(id);
+    link.incoming.listen(_onPacket, onDone: () => _lostBle(link));
+    try {
+      await link.open().timeout(const Duration(seconds: 20));
+      if (_ble != link || link.closed) return;
+      _bleReady = true;
+      _startPinging();
+    } catch (e) {
+      debugPrint('AirWand Bluetooth: $e');
+      _lostBle(link);
+    }
+  }
+
+  void _lostBle(BleLink link) {
+    if (_ble != link) return;
+    _stopPinging();
+    _closeBle();
+    _setState(LinkState.lost);
+    _retry = Timer(const Duration(seconds: 3), () {
+      final host = _host;
+      if (host != null && host.useBle && !_suspended && !_disposed) connect(host);
+    });
+  }
+
+  void _closeBle() {
+    _retry?.cancel();
+    final old = _ble;
+    _ble = null;
+    _bleReady = false;
+    if (old != null) {
+      _chain = _chain.then((_) => old.close()).catchError((Object error) {
+        debugPrint('AirWand BLE disconnect: $error');
+      });
+    }
   }
 
   /// The host's address/port changed (learned from discovery).
   Future<void> retarget(PairedHost host) async {
     if (_host?.id != host.id) return;
-    final changed = !_sameEndpoint(host);
-    _host = host;
-    _key = SecretKey(List<int>.of(host.key));
-    if (changed) {
-      _target = await _resolve(host.address);
-      _ping();
+    if (!_sameEndpoint(host) || !identical(_host?.key, host.key)) {
+      await connect(host);
+      return;
     }
+    _host = host;
   }
 
   bool _sameEndpoint(PairedHost h) =>
-      _host != null && _host!.address == h.address && _host!.port == h.port;
+      _host?.useBle == h.useBle && (h.useBle
+          ? _host!.bleId == h.bleId
+          : _host!.address == h.address && _host!.port == h.port);
 
   /// Stops sending and says BYE (app backgrounded / control screen closed).
   void suspend() {
@@ -127,6 +174,7 @@ class ControlClient extends ChangeNotifier {
     _suspended = true;
     _stopPinging();
     _sendBye();
+    _closeBle();
     _setState(LinkState.idle);
   }
 
@@ -135,17 +183,14 @@ class ControlClient extends ChangeNotifier {
     if (!_suspended) return;
     _suspended = false;
     if (_host == null) return;
-    _session = randomU32();
-    _seq = 0;
-    _pingSentUs.clear();
-    _setState(LinkState.connecting);
-    _startPinging();
+    connect(_host!);
   }
 
   /// Leaves the current host entirely.
   void disconnect() {
     _stopPinging();
     _sendBye();
+    _closeBle();
     _host = null;
     _key = null;
     _target = null;
@@ -331,7 +376,9 @@ class ControlClient extends ChangeNotifier {
     final key = _key;
     final target = _target;
     final host = _host;
-    if (key == null || target == null || host == null || _disposed) {
+    final link = _ble;
+    if (key == null || host == null || _disposed ||
+        (host.useBle ? !_bleReady || link == null : target == null)) {
       return null;
     }
     final session = _session;
@@ -339,8 +386,7 @@ class ControlClient extends ChangeNotifier {
     final port = host.port;
     _chain = _chain.then((_) async {
       try {
-        final socket = await _ensureSocket();
-        if (socket == null) return;
+        if (link != null && link.closed) return;
         final packet = await sealPacket(
           deviceId: deviceId,
           key: key,
@@ -349,8 +395,14 @@ class ControlClient extends ChangeNotifier {
           type: type,
           payload: payload,
         );
-        socket.send(packet, target, port);
+        if (link != null) {
+          await link.send(packet).timeout(const Duration(seconds: 2));
+        } else {
+          final socket = await _ensureSocket();
+          socket?.send(packet, target!, port);
+        }
       } catch (e) {
+        if (link != null) _lostBle(link);
         debugPrint('AirWand send failed: $e');
       }
     });
@@ -384,21 +436,22 @@ class ControlClient extends ChangeNotifier {
     while (true) {
       final d = s.receive();
       if (d == null) break;
-      _onDatagram(d);
+      if (_host?.useBle == false) _onPacket(d.data);
     }
   }
 
-  Future<void> _onDatagram(Datagram d) async {
+  Future<void> _onPacket(Uint8List bytes) async {
+    final session = _session;
     final key = _key;
     final host = _host;
     if (key == null || host == null) return;
     final packet = await openPacket(
-      d.data,
+      bytes,
       key: key,
       expectDeviceId: deviceId,
     );
     if (packet == null || packet.type != MsgType.pong) return;
-    if (_host?.id != host.id) return; // switched while decrypting
+    if (_host?.id != host.id || session != _session || _suspended || _disposed) return;
     final pong = Pong.parse(packet.payload);
     if (pong == null) return;
     final now = _clock.elapsedMicroseconds;
@@ -446,6 +499,7 @@ class ControlClient extends ChangeNotifier {
   void dispose() {
     _stopPinging();
     _sendBye();
+    _closeBle();
     _flushTimer?.cancel();
     _disposed = true;
     final s = _socket;

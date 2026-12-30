@@ -1,0 +1,291 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using Windows.Foundation;
+using Windows.Storage.Streams;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Windows.Devices.Bluetooth;
+using Windows.Devices.Bluetooth.GenericAttributeProfile;
+
+// GATT peripheral for the unmodified Windows agent. Only the agent owns keys,
+// approves pairing, validates datagrams and injects input.
+internal sealed class AirWandBLE : ApplicationContext
+{
+    const int Port = 47821;
+    const string ServiceId = "2ec74320-59a0-47fc-a56f-f1c31118e533";
+    const string ChannelId = "2ec74321-59a0-47fc-a56f-f1c31118e533";
+    static readonly string LogPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AirWand", "ble.log");
+    readonly NotifyIcon tray = new NotifyIcon();
+    readonly SemaphoreSlim writes = new SemaphoreSlim(1);
+    readonly SemaphoreSlim notifications = new SemaphoreSlim(1);
+    readonly MemoryStream partial = new MemoryStream();
+    int expected;
+    GattServiceProvider provider;
+    GattLocalCharacteristic channel;
+    GattSubscribedClient client;
+    UdpClient control;
+    TcpClient pairing;
+
+    [STAThread]
+    static void Main()
+    {
+        bool first;
+        using (var mutex = new Mutex(true, @"Local\AirWandBLE", out first))
+        {
+            if (!first) return;
+            Application.EnableVisualStyles();
+            Application.Run(new AirWandBLE());
+        }
+    }
+
+    AirWandBLE()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
+        tray.Icon = SystemIcons.Application;
+        tray.Text = "AirWand BLE";
+        tray.ContextMenuStrip = new ContextMenuStrip();
+        tray.ContextMenuStrip.Items.Add("Stop Bluetooth", null, (s, e) => ExitThread());
+        tray.Visible = true;
+        Application.Idle += Start;
+    }
+
+    static void Log(string message)
+    {
+        try { File.AppendAllText(LogPath, DateTime.Now.ToString("s") + " " + message + Environment.NewLine); }
+        catch (IOException) { }
+    }
+
+    // Use the WinRT metadata installed with Windows, without a separate SDK.
+    static Task<T> Run<T>(IAsyncOperation<T> operation)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        operation.Completed = (result, status) => {
+            try { completion.TrySetResult(result.GetResults()); }
+            catch (Exception e) { completion.TrySetException(e); }
+        };
+        return completion.Task;
+    }
+
+    static byte[] Bytes(IBuffer buffer)
+    {
+        using (var reader = DataReader.FromBuffer(buffer))
+        {
+            var bytes = new byte[buffer.Length];
+            reader.ReadBytes(bytes);
+            return bytes;
+        }
+    }
+
+    async void Start(object sender, EventArgs args)
+    {
+        Application.Idle -= Start;
+        try
+        {
+            var exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "airwand.exe");
+            if (!Process.GetProcessesByName("airwand").Any() && File.Exists(exe))
+                Process.Start(exe);
+            var service = await Run(GattServiceProvider.CreateAsync(new Guid(ServiceId)));
+            if (service.Error != BluetoothError.Success) throw new Exception(service.Error.ToString());
+            provider = service.ServiceProvider;
+            var options = new GattLocalCharacteristicParameters {
+                CharacteristicProperties = GattCharacteristicProperties.Write |
+                    GattCharacteristicProperties.WriteWithoutResponse | GattCharacteristicProperties.Notify,
+                WriteProtectionLevel = GattProtectionLevel.Plain
+            };
+            var result = await Run(provider.Service.CreateCharacteristicAsync(new Guid(ChannelId), options));
+            if (result.Error != BluetoothError.Success) throw new Exception(result.Error.ToString());
+            channel = result.Characteristic;
+            channel.WriteRequested += OnWrite;
+            channel.SubscribedClientsChanged += OnSubscribers;
+            provider.AdvertisementStatusChanged += (s, e) => Log("BLE " + e.Status + " " + e.Error);
+            provider.StartAdvertising(new GattServiceProviderAdvertisingParameters {
+                IsConnectable = true, IsDiscoverable = true
+            });
+            Log("Advertising requested");
+        }
+        catch (Exception e)
+        {
+            Log("Startup: " + e.Message);
+            tray.ShowBalloonTip(6000, "AirWand BLE", e.Message, ToolTipIcon.Error);
+        }
+    }
+
+    async void OnSubscribers(GattLocalCharacteristic sender, object args)
+    {
+        await writes.WaitAsync();
+        try
+        {
+            var next = sender.SubscribedClients.FirstOrDefault();
+            if (client != null && next != null && SamePeer(client, next.Session)) return;
+            Reset();
+            if (next == null) return;
+            var udp = new UdpClient(AddressFamily.InterNetwork);
+            udp.Connect(IPAddress.Loopback, Port);
+            client = next;
+            control = udp;
+            Log("BLE subscribed");
+            ReceiveReplies(udp, next);
+        }
+        catch (Exception e) { Log("Subscription: " + e.Message); }
+        finally { writes.Release(); }
+    }
+
+    static bool SamePeer(GattSubscribedClient peer, GattSession session)
+    {
+        return peer.Session.DeviceId.Id == session.DeviceId.Id;
+    }
+
+    // Bits 7/6 delimit messages, bit 5 selects TCP pairing, low 5 bits
+    // count fragments. A new START discards any incomplete previous frame.
+    async void OnWrite(GattLocalCharacteristic sender, GattWriteRequestedEventArgs args)
+    {
+        var deferral = args.GetDeferral();
+        await writes.WaitAsync();
+        try
+        {
+            var request = await Run(args.GetRequestAsync());
+            if (request == null) return;
+            bool accepted = client != null && SamePeer(client, args.Session) &&
+                request.Offset == 0 && HandleFragment(Bytes(request.Value));
+            if (request.Option == GattWriteOption.WriteWithResponse)
+            {
+                if (accepted) request.Respond();
+                else request.RespondWithProtocolError(0x0e);
+            }
+        }
+        catch (Exception e) { Log("Write: " + e.Message); }
+        finally { writes.Release(); deferral.Complete(); }
+    }
+
+    bool HandleFragment(byte[] bytes)
+    {
+        // Acknowledge readiness only after the caller has subscribed.
+        if (bytes.Length == 1 && bytes[0] == 0) return true;
+        if (bytes.Length < 2) return false;
+        int flags = bytes[0];
+        if ((flags & 128) != 0)
+        {
+            partial.SetLength(0);
+            expected = flags & 32;
+        }
+        else if (partial.Length == 0) return false;
+        if ((flags & 63) != expected || partial.Length + bytes.Length - 1 > 1200)
+        {
+            partial.SetLength(0);
+            return false;
+        }
+        partial.Write(bytes, 1, bytes.Length - 1);
+        expected = (flags & 32) | ((flags + 1) & 31);
+        if ((flags & 64) == 0) return true;
+        var data = partial.ToArray();
+        partial.SetLength(0);
+        if ((flags & 32) != 0)
+        {
+            if (data[0] != '{' || data.Contains((byte)10)) return false;
+            if (pairing != null) pairing.Close();
+            pairing = new TcpClient(AddressFamily.InterNetwork);
+            Pair(pairing, client, data);
+            return true;
+        }
+        if (data.Length < 56 || data[0] != 'O' || data[1] != 'B') return false;
+        control.Send(data, data.Length);
+        return true;
+    }
+
+    async void Pair(TcpClient socket, GattSubscribedClient peer, byte[] hello)
+    {
+        try
+        {
+            using (socket)
+            {
+                await socket.ConnectAsync(IPAddress.Loopback, Port);
+                var stream = socket.GetStream();
+                await stream.WriteAsync(hello, 0, hello.Length);
+                stream.WriteByte(10);
+                using (var reader = new StreamReader(stream, Encoding.UTF8))
+                {
+                    for (int i = 0; i < 2; i++)
+                    {
+                        var line = await reader.ReadLineAsync();
+                        if (line == null || socket != pairing) return;
+                        await Notify(peer, Encoding.UTF8.GetBytes(line), 32);
+                    }
+                }
+            }
+        }
+        catch (Exception e) { if (socket == pairing) Log("Pairing: " + e.Message); }
+    }
+
+    async void ReceiveReplies(UdpClient socket, GattSubscribedClient peer)
+    {
+        while (socket == control)
+        {
+            try
+            {
+                var reply = await socket.ReceiveAsync();
+                await Notify(peer, reply.Buffer, 0);
+                continue;
+            }
+            catch (ObjectDisposedException) { return; }
+            catch (Exception e)
+            {
+                if (socket != control) return;
+                Log("Reply: " + e.Message);
+            }
+            await Task.Delay(250);
+        }
+    }
+
+    async Task Notify(GattSubscribedClient peer, byte[] data, int kind)
+    {
+        await notifications.WaitAsync();
+        try
+        {
+            int size = Math.Max(19, (int)peer.MaxNotificationSize - 1);
+            for (int pos = 0, seq = 0; pos < data.Length && client == peer; pos += size, seq++)
+            {
+                int count = Math.Min(size, data.Length - pos);
+                var part = new byte[count + 1];
+                part[0] = (byte)(kind | (seq & 31) | (pos == 0 ? 128 : 0) |
+                    (pos + count == data.Length ? 64 : 0));
+                System.Buffer.BlockCopy(data, pos, part, 1, count);
+                IBuffer buffer;
+                using (var writer = new DataWriter())
+                {
+                    writer.WriteBytes(part);
+                    buffer = writer.DetachBuffer();
+                }
+                var sent = await Run(channel.NotifyValueAsync(buffer, peer));
+                if (sent.Status != GattCommunicationStatus.Success) break;
+            }
+        }
+        finally { notifications.Release(); }
+    }
+
+    void Reset()
+    {
+        client = null;
+        var udp = control;
+        control = null;
+        if (udp != null) udp.Close();
+        if (pairing != null) pairing.Close();
+        pairing = null;
+        partial.SetLength(0);
+    }
+
+    protected override void ExitThreadCore()
+    {
+        if (provider != null) provider.StopAdvertising();
+        Reset();
+        tray.Dispose();
+        base.ExitThreadCore();
+    }
+}

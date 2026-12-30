@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier, debugPrint;
 
+import 'ble.dart';
 import 'hosts.dart';
 import 'protocol.dart';
 
@@ -22,9 +23,12 @@ class PairingSession extends ChangeNotifier {
     required this.platform,
     this.port = Proto.port,
     this.expectedHostId,
+    this.bleId,
   });
 
   final String address;
+  final String? bleId;
+  BleLink? _ble;
   final int port;
   final Uint8List deviceId;
   final String deviceName;
@@ -63,34 +67,45 @@ class PairingSession extends ChangeNotifier {
     _started = true;
     StreamIterator<String>? lines;
     try {
-      final socket = await Socket.connect(
-        address,
-        port,
-        timeout: const Duration(seconds: 6),
-      );
-      if (_disposed) {
-        socket.destroy();
-        return;
+      final peripheral = bleId;
+      if (peripheral != null) {
+        final link = _ble = BleLink(peripheral, pairing: true);
+        await link.open().timeout(const Duration(seconds: 18));
+        if (_disposed) return;
+        lines = StreamIterator<String>(link.incoming.map((bytes) => utf8.decode(bytes)));
+      } else {
+        final socket = await Socket.connect(
+          address, port, timeout: const Duration(seconds: 6),
+        );
+        if (_disposed) {
+          socket.destroy();
+          return;
+        }
+        _socket = socket;
+        socket.setOption(SocketOption.tcpNoDelay, true);
+        lines = StreamIterator<String>(
+          const LineSplitter().bind(utf8.decoder.bind(socket)),
+        );
       }
-      _socket = socket;
-      socket.setOption(SocketOption.tcpNoDelay, true);
-      lines = StreamIterator<String>(
-        const LineSplitter().bind(utf8.decoder.bind(socket)),
-      );
 
       final x25519 = X25519();
       final keyPair = await x25519.newKeyPair();
       final myPublic = await keyPair.extractPublicKey();
 
-      _sendLine(socket, <String, Object?>{
+      final message = <String, Object?>{
         't': 'hello',
         'v': Proto.version,
         'deviceId': hexEncode(deviceId),
         'name': deviceName,
         'platform': platform,
         'pub': base64Encode(myPublic.bytes),
-      });
-      await socket.flush();
+      };
+      if (peripheral != null) {
+        await _ble!.send(utf8.encode(jsonEncode(message)));
+      } else {
+        _sendLine(_socket!, message);
+        await _socket!.flush();
+      }
 
       final hello = await _nextJson(lines, const Duration(seconds: 10));
       if (hello['t'] != 'hello') {
@@ -155,11 +170,14 @@ class PairingSession extends ChangeNotifier {
           _ => 'Pairing failed${reason is String ? ' ($reason)' : ''}.',
         });
       }
+      await _ble?.close();
       _result = PairedHost(
         id: hostIdHex,
         name: _hostName!,
         os: _hostOs!,
-        address: socket.remoteAddress.address,
+        address: _socket?.remoteAddress.address ?? '',
+        bleId: peripheral,
+        useBle: peripheral != null,
         port: port,
         key: secrets.key,
         pairedAt: DateTime.now(),
@@ -175,15 +193,15 @@ class PairingSession extends ChangeNotifier {
       _fail(_describeSocketError(e));
     } catch (e) {
       debugPrint('AirWand pairing error: $e');
-      _fail('Something went wrong while pairing.');
+      _fail(bleId == null ? 'Something went wrong while pairing.'
+          : 'Bluetooth pairing failed. Check AirWand BLE on Windows and try again.');
     } finally {
       try {
         await lines?.cancel();
       } catch (_) {
         // Already closed.
       }
-      _socket?.destroy();
-      _socket = null;
+      cancel();
     }
   }
 
@@ -238,6 +256,8 @@ class PairingSession extends ChangeNotifier {
 
   /// Aborts an in-flight attempt.
   void cancel() {
+    _ble?.close();
+    _ble = null;
     _socket?.destroy();
     _socket = null;
   }

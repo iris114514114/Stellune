@@ -32,6 +32,7 @@ class PairingTarget {
     required this.address,
     this.port = Proto.port,
     this.hostId,
+    this.bleId,
     this.name,
     this.os,
   });
@@ -50,6 +51,7 @@ class PairingTarget {
     }
     if (host is PairedHost) {
       return PairingTarget(
+        bleId: host.useBle ? host.bleId : null,
         address: host.address,
         port: host.port,
         hostId: host.id,
@@ -63,6 +65,7 @@ class PairingTarget {
   final String address;
   final int port;
   final String? hostId;
+  final String? bleId;
   final String? name;
   final HostOs? os;
 }
@@ -198,6 +201,7 @@ class _PairingSheetState extends State<PairingSheet>
     _check.snap(0);
     _glow.target = 0.6;
     final session = PairingSession(
+      bleId: widget.target.bleId,
       address: widget.target.address,
       port: widget.target.port,
       expectedHostId: widget.target.hostId,

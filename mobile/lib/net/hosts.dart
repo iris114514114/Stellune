@@ -20,6 +20,8 @@ class PairedHost {
     required this.port,
     required this.key,
     required this.pairedAt,
+    this.bleId,
+    this.useBle = false,
   });
 
   /// hostId, 32-char lowercase hex.
@@ -30,6 +32,8 @@ class PairedHost {
   /// Last known IPv4/IPv6 literal (or resolvable host name).
   final String address;
   final int port;
+  final String? bleId;
+  final bool useBle;
 
   /// 32-byte paired ChaCha20-Poly1305 key.
   final Uint8List key;
@@ -45,6 +49,8 @@ class PairedHost {
     String? address,
     int? port,
     Uint8List? key,
+    String? bleId,
+    bool? useBle,
   }) {
     return PairedHost(
       id: id,
@@ -53,6 +59,8 @@ class PairedHost {
       address: address ?? this.address,
       port: port ?? this.port,
       key: key ?? this.key,
+      bleId: bleId ?? this.bleId,
+      useBle: useBle ?? this.useBle,
       pairedAt: pairedAt,
     );
   }
@@ -63,6 +71,8 @@ class PairedHost {
         'os': os.wire,
         'address': address,
         'port': port,
+        if (bleId != null) 'bleId': bleId,
+        'useBle': useBle,
         // v1: stored base64 in shared_preferences. v2: flutter_secure_storage.
         'key': base64Encode(key),
         'pairedAt': pairedAt.toUtc().toIso8601String(),
@@ -80,6 +90,8 @@ class PairedHost {
         os: HostOs.parse(json['os']),
         address: (json['address'] as String?) ?? '',
         port: (json['port'] as num?)?.toInt() ?? Proto.port,
+        bleId: json['bleId'] as String?,
+        useBle: json['useBle'] == true && json['bleId'] is String,
         key: key,
         pairedAt: DateTime.tryParse((json['pairedAt'] as String?) ?? '') ??
             DateTime.now(),
@@ -165,7 +177,12 @@ class HostStore extends ChangeNotifier {
   Future<void> upsert(PairedHost host, {bool makeActive = true}) async {
     final i = _hosts.indexWhere((h) => h.id == host.id);
     if (i >= 0) {
-      _hosts[i] = host;
+      final old = _hosts[i];
+      _hosts[i] = host.copyWith(
+        address: host.address.isEmpty ? old.address : host.address,
+        port: host.address.isEmpty ? old.port : host.port,
+        bleId: host.bleId ?? old.bleId,
+      );
     } else {
       _hosts.add(host);
     }

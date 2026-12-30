@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
@@ -54,6 +55,7 @@ class _Body extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final st = s.settings;
+    final active = s.hosts.active;
     final spectrum = activeSpectrum(s);
     final bottom = MediaQuery.paddingOf(context).bottom;
     return ListView(
@@ -78,6 +80,33 @@ class _Body extends StatelessWidget {
           child: Text('Settings',
               style: uiText(34, weight: FontWeight.w700, tracking: -0.035)),
         ),
+        if (Platform.isIOS && active != null && !active.isMac) ...[
+          const _GroupH('Connection'),
+          _Group(children: <Widget>[
+            _Row(
+              label: active.name,
+              hint: switch (s.control.state) {
+                LinkState.connected => 'Connected',
+                LinkState.lost => 'Disconnected',
+                _ => 'Connecting…',
+              },
+              trailing: ModeSegmented<bool>(
+                options: const [(false, 'Wi-Fi'), (true, 'Bluetooth')],
+                value: active.useBle,
+                onChanged: (ble) {
+                  s.haptics.selection();
+                  if (ble ? active.bleId == null : active.address.isEmpty) {
+                    Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => DiscoveryScreen(canClose: true, bluetooth: ble),
+                    ));
+                  } else {
+                    s.hosts.upsert(active.copyWith(useBle: ble));
+                  }
+                },
+              ),
+            ),
+          ]),
+        ],
         const _GroupH('Pointer'),
         _Group(children: <Widget>[
           _SliderRow(

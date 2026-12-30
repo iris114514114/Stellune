@@ -4,6 +4,7 @@
 // Port of b-prism.html "Discovery".
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -11,10 +12,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:airwand/ui/prism/prism.dart';
 
+import '../../net/ble.dart';
 import '../../net/discovery.dart';
 import '../../net/protocol.dart';
 import '../../state/scope.dart';
 import 'pairing_sheet.dart';
+import 'mode_kit.dart' show ModeSegmented;
 
 const double _tau = math.pi * 2;
 
@@ -53,7 +56,8 @@ String osName(HostOs os) => os == HostOs.mac ? 'macOS' : 'Windows';
 }
 
 class DiscoveryScreen extends StatefulWidget {
-  const DiscoveryScreen({super.key, this.canClose = false});
+  const DiscoveryScreen({super.key, this.canClose = false, this.bluetooth = false});
+  final bool bluetooth;
 
   /// True when pushed from the control screen ("Add computer").
   final bool canClose;
@@ -77,6 +81,12 @@ class _Orb {
 class _DiscoveryScreenState extends State<DiscoveryScreen>
     with SingleTickerProviderStateMixin {
   final HostDiscovery _discovery = HostDiscovery();
+  final _peripherals = <String, DiscoveredHost>{};
+  StreamSubscription<Object>? _scan;
+  bool _bluetooth = false;
+  String? _scanError;
+  List<DiscoveredHost> get _visibleHosts =>
+      _bluetooth ? _peripherals.values.toList() : _discovery.hosts;
   final Map<String, _Orb> _orbs = <String, _Orb>{};
   final TextEditingController _ip = TextEditingController();
   final FocusNode _ipFocus = FocusNode();
@@ -97,7 +107,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
     super.initState();
     _enter.target = 1;
     _discovery.addListener(_onDiscovery);
-    _discovery.start();
+    _selectRadio(widget.bluetooth);
     _ticker = createTicker(_tick)..start();
     _tipTimer = Timer(const Duration(seconds: 8), () {
       if (mounted) setState(() => _showTip = true);
@@ -112,6 +122,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
 
   @override
   void dispose() {
+    _scan?.cancel();
     _tipTimer?.cancel();
     _ticker.dispose();
     _discovery.removeListener(_onDiscovery);
@@ -121,9 +132,37 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
     super.dispose();
   }
 
+  void _selectRadio(bool bluetooth) {
+    _scan?.cancel();
+    _bluetooth = bluetooth;
+    _scanError = null;
+    _manualOpen = false;
+    _peripherals.clear();
+    if (bluetooth) {
+      _scan = BleLink.scan().listen((device) {
+        if (!mounted || !_bluetooth || _peripherals.containsKey(device.id)) return;
+        _peripherals[device.id] = DiscoveredHost(
+          id: device.id,
+          name: device.name.isEmpty ? 'AirWand PC' : device.name,
+          os: HostOs.windows,
+          address: 'Bluetooth',
+          port: Proto.port,
+          lastSeen: DateTime.now(),
+          sources: const {},
+        );
+        _onDiscovery();
+      }, onError: (Object error) {
+        if (mounted) setState(() => _scanError = 'Check Bluetooth access in iOS Settings');
+      });
+    } else {
+      _discovery.start();
+    }
+    _onDiscovery();
+  }
+
   void _onDiscovery() {
     if (!mounted) return;
-    final ids = _discovery.hosts.map((h) => h.id).toSet();
+    final ids = _visibleHosts.map((h) => h.id).toSet();
     var added = false;
     for (final id in ids) {
       final existing = _orbs[id];
@@ -194,10 +233,20 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
 
   Future<void> _pick(DiscoveredHost h) async {
     final s = AirWandScope.of(context);
-    if (s.hosts.contains(h.id)) {
+    if (_bluetooth) {
+      for (final host in s.hosts.hosts) {
+        if (host.bleId != h.id) continue;
+        await s.hosts.upsert(host.copyWith(useBle: true));
+        if (mounted && widget.canClose) Navigator.of(context).pop();
+        return;
+      }
+      await _pair(PairingTarget(address: 'Bluetooth', bleId: h.id, name: h.name, os: h.os));
+      return;
+    }
+    final saved = s.hosts.byId(h.id);
+    if (saved != null) {
       Haptic.medium();
-      await s.hosts.updateEndpoint(h.id, address: h.address, port: h.port);
-      await s.hosts.setActive(h.id);
+      await s.hosts.upsert(saved.copyWith(address: h.address, port: h.port, useBle: false));
       if (!mounted) return;
       if (widget.canClose) Navigator.of(context).pop();
       return;
@@ -246,11 +295,11 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
 
   @override
   Widget build(BuildContext context) {
-    final hosts = _discovery.hosts;
+    final hosts = _visibleHosts;
     final s = AirWandScope.of(context);
     final q = _enter.value.clamp(0.0, 1.0);
     final status = hosts.isEmpty
-        ? 'Looking for computers on Wi-Fi'
+        ? (_bluetooth ? 'Looking for Bluetooth PCs' : 'Looking for computers on Wi-Fi')
         : '${hosts.length} found · still looking';
     final spectrum = hosts.isEmpty
         ? P.spectrumMac
@@ -286,7 +335,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
                   _found(hosts, s),
                   const SizedBox(height: 6),
                   _cap(
-                    _showTip && hosts.isEmpty
+                    _bluetooth
+                        ? (_scanError ?? 'Run AirWand BLE on your Windows PC')
+                        : _showTip && hosts.isEmpty
                         ? 'Same Wi-Fi? Open AirWand on the computer, or enter its IP'
                         : 'Install AirWand for Mac or Windows on the computer you want to control',
                     align: TextAlign.center,
@@ -313,7 +364,14 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
             ]),
           ),
         const Spacer(),
-        _cap('_orbit._tcp · UDP ${Proto.port}'),
+        if (Platform.isIOS)
+          ModeSegmented<bool>(
+            options: const [(false, 'Wi-Fi'), (true, 'Bluetooth')],
+            value: _bluetooth,
+            onChanged: _selectRadio,
+          )
+        else
+          _cap('_orbit._tcp · UDP ${Proto.port}'),
       ]),
     );
   }
@@ -402,14 +460,14 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
                   key: ValueKey<String>(h.id),
                   child: _HostRow(
                     host: h,
-                    paired: s.hosts.contains(h.id),
+                    paired: _bluetooth ? s.hosts.hosts.any((p) => p.bleId == h.id) : s.hosts.contains(h.id),
                     onTap: () => _pick(h),
                   ),
                 );
               },
             ),
           ),
-          Align(
+          if (!_bluetooth) Align(
             alignment: Alignment.centerLeft,
             child: _TextBtn(
               onTap: _toggleManual,

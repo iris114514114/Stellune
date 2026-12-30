@@ -169,6 +169,7 @@ if os.path.isfile(plist_path):
         plist = plistlib.load(f)
     before = dict(plist)
     plist["CFBundleDisplayName"] = "AirWand"
+    plist["NSBluetoothAlwaysUsageDescription"] = "AirWand connects to nearby Windows PCs for Bluetooth trackpad and keyboard control."
     plist["NSLocalNetworkUsageDescription"] = (
         "AirWand finds your computers on this Wi-Fi network and sends your "
         "trackpad, keyboard and media controls to them."
