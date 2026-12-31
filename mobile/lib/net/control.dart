@@ -54,6 +54,9 @@ class ControlClient extends ChangeNotifier {
   Timer? _settlePing;
   int _lastMoveUs = -1000000;
   int _lastPreviewUs = -1;
+  int? _previewHostSession;
+  int _previewSeq = 0;
+  int? _previewEcho;
   void Function(String hostId, CursorPreview preview, bool settled)? onPreview;
   int _pingTicks = 0;
   final Stopwatch _clock = Stopwatch()..start();
@@ -112,6 +115,8 @@ class ControlClient extends ChangeNotifier {
     _pingSentUs.clear();
     _lastMoveUs = -1000000;
     _lastPreviewUs = -1;
+    _previewHostSession = _previewEcho = null;
+    _previewSeq = 0;
     _lastPongUs = null;
     _latencyMs = null;
     _setState(LinkState.connecting);
@@ -397,7 +402,8 @@ class ControlClient extends ChangeNotifier {
 
   void _ping() {
     if (_host == null || _suspended) return;
-    final seq = _enqueue(MsgType.ping, const <int>[]);
+    final seq = _enqueue(MsgType.ping,
+        onPreview != null && !_host!.isMac ? CursorPreview.watch : const <int>[]);
     if (seq == null) return;
     final now = _clock.elapsedMicroseconds;
     _pingSentUs[seq] = now;
@@ -472,7 +478,7 @@ class ControlClient extends ChangeNotifier {
         // Query once after the final MOVE. Keep feedback out of the hot
         // path, especially when the radio is sharing airtime with audio.
         if (type == MsgType.move && session == _session && !_disposed &&
-            !_suspended && _host != null && onPreview != null) {
+            !_suspended && _host != null && onPreview != null && _previewEcho == null) {
           _lastMoveUs = _clock.elapsedMicroseconds;
           _settlePing?.cancel();
           _settlePing = Timer(const Duration(milliseconds: 100), _ping);
@@ -542,18 +548,36 @@ class ControlClient extends ChangeNotifier {
     final pong = Pong.parse(packet.payload);
     if (pong == null) return;
     final now = _clock.elapsedMicroseconds;
-    _lastPongUs = now;
-    final sent = _pingSentUs.remove(pong.echoSeq);
-    if (sent != null) {
-      final preview = pong.preview;
-      if (preview != null && sent > _lastPreviewUs) {
-        _lastPreviewUs = sent;
-        onPreview?.call(host.id, preview, sent - _lastMoveUs >= 50000);
+    final sent = _pingSentUs[pong.echoSeq];
+    final preview = pong.preview;
+    if (preview != null && preview.clientSession != null) {
+      // A push repeats the latest ping's echo. Only a fresh ping response
+      // can establish a new source. Late updates must never rewind a swap.
+      if (preview.clientSession != session) return;
+      if (sent == null && (packet.session != _previewHostSession ||
+          pong.echoSeq != _previewEcho)) {
+        return;
       }
-      final ms = ((now - sent) / 1000).round();
-      _latencyMs = ms;
-      if (!_latency.isClosed) _latency.add(ms);
+      if (sent != null && sent <= _lastPreviewUs) return;
+      if (packet.session == _previewHostSession && packet.seq <= _previewSeq) return;
+      _previewHostSession = packet.session;
+      _previewSeq = packet.seq;
+      _previewEcho = pong.echoSeq;
+      if (sent != null) _lastPreviewUs = sent;
+      _settlePing?.cancel();
+      onPreview?.call(host.id, preview, true);
     }
+    if (sent == null) return;
+    _lastPongUs = now;
+    _pingSentUs.remove(pong.echoSeq);
+    if (preview != null && preview.clientSession == null && sent > _lastPreviewUs) {
+      _previewEcho = null;
+      _lastPreviewUs = sent;
+      onPreview?.call(host.id, preview, sent - _lastMoveUs >= 50000);
+    }
+    final ms = ((now - sent) / 1000).round();
+    _latencyMs = ms;
+    if (!_latency.isClosed) _latency.add(ms);
     if (pong.os != host.os) onHostOs?.call(host.id, pong.os);
     if (_state != LinkState.connected) {
       _setState(LinkState.connected);

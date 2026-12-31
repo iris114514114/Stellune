@@ -35,6 +35,7 @@ void main() {
   late _SlowDisconnect ble;
   late Set<int> ports;
   late bool dropFirstPort;
+  late bool live;
 
   setUp(() async {
     server = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
@@ -53,6 +54,7 @@ void main() {
     final key = SecretKey(pc.key);
     ports = {};
     dropFirstPort = false;
+    live = false;
     server.listen((event) async {
       if (event != RawSocketEvent.read) return;
       final d = server.receive();
@@ -61,6 +63,37 @@ void main() {
           await openPacket(d.data, key: key, expectDeviceId: client.deviceId);
       if (ping == null || ping.type != MsgType.ping) return;
       ports.add(d.port);
+      if (live) {
+        expect(ping.payload, CursorPreview.watch);
+        for (final (seq, width, session) in [
+          (1, 1920, ping.session),
+          (3, 3840, ping.session),
+          (2, 1920, ping.session),
+          (4, 1280, ping.session ^ 1),
+          (5, 2560, ping.session),
+        ]) {
+          final data = ByteData(41)
+            ..setUint32(0, ping.seq)
+            ..setUint8(4, 1)
+            ..setUint32(5, 0x41575032)
+            ..setUint32(9, width)
+            ..setUint32(13, 1200)
+            ..setUint32(17, width - 1)
+            ..setUint32(21, 50)
+            ..setUint32(25, 144)
+            ..setInt32(29, -1920)
+            ..setUint32(37, session);
+          final reply = await sealPacket(
+              deviceId: client.deviceId,
+              key: key,
+              session: 7,
+              seq: seq,
+              type: MsgType.pong,
+              payload: data.buffer.asUint8List());
+          server.send(reply, d.address, d.port);
+        }
+        return;
+      }
       if (dropFirstPort && d.port == ports.first) return;
       final payload = ByteData(29)
         ..setUint32(0, ping.seq)
@@ -132,5 +165,21 @@ void main() {
     await waitForWifi(seconds: 9);
     expect(states, contains(LinkState.lost));
     expect(ports, hasLength(2));
+  });
+
+  test('live screen replacements reject reordered frames and stale sessions',
+      () async {
+    live = true;
+    final done = Completer<void>();
+    final widths = <int>[];
+    client.onPreview = (id, preview, settled) {
+      expect(preview.left, -1920);
+      expect(preview.x, preview.width - 1);
+      widths.add(preview.width);
+      if (preview.width == 2560) done.complete();
+    };
+    await client.connect(pc);
+    await done.future.timeout(const Duration(milliseconds: 850));
+    expect(widths, [1920, 3840, 2560]);
   });
 }

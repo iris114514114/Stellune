@@ -2,8 +2,7 @@
 // live picture of the computer's screen with a spring-smoothed glide cursor,
 // plus a readout of the last action and the last packet sent.
 //
-// The background is illustrative. Predict between encrypted host samples
-// using monitor DPI and reconcile the pointer once input has settled.
+// The background is illustrative. Live hosts supply actual pointer positions.
 
 import 'dart:math' as math;
 
@@ -20,7 +19,9 @@ class RemoteModel extends ChangeNotifier {
   // Unconfirmed geometry is used for drawing only, never labelled as real.
   Size display = const Size(1600, 1000);
   double _scale = 1;
-  String? resolution;
+  CursorPreview? _sample;
+  int screenRevision = 0;
+  bool get live => _sample?.clientSession != null;
 
   Offset cursor = const Offset(800, 500);
   double scroll = 0;
@@ -46,7 +47,8 @@ class RemoteModel extends ChangeNotifier {
   void setHost(PairedHost host) {
     if (host.id == _hostId) return;
     _hostId = host.id;
-    resolution = null;
+    _sample = null;
+    screenRevision++;
     _scale = 1;
     display = const Size(1600, 1000);
     cursor = display.center(Offset.zero);
@@ -57,13 +59,20 @@ class RemoteModel extends ChangeNotifier {
   void syncPreview(String id, CursorPreview snapshot, bool settled) {
     if (id != _hostId) return;
     final size = Size(snapshot.width.toDouble(), snapshot.height.toDouble());
-    // Never pull the preview backwards to an old sample during a swipe.
-    if (settled || resolution == null || display != size) {
+    final old = _sample;
+    final changed = old == null || display != size ||
+        old.dpi != snapshot.dpi || old.left != snapshot.left ||
+        old.top != snapshot.top || old.clientSession != snapshot.clientSession;
+    if (changed) {
+      screenRevision++;
+      selecting = false;
+    }
+    _sample = snapshot;
+    if (live || settled || changed) {
       cursor = Offset(snapshot.x.toDouble(), snapshot.y.toDouble());
     }
     display = size;
     _scale = snapshot.dpi / 96;
-    resolution = '${snapshot.width}×${snapshot.height}';
     notifyListeners();
   }
 
@@ -86,10 +95,12 @@ class RemoteModel extends ChangeNotifier {
   }
 
   void move(double dx, double dy) {
-    cursor = Offset(
-      (cursor.dx + dx * _scale).clamp(0, display.width - 1).toDouble(),
-      (cursor.dy + dy * _scale).clamp(0, display.height - 1).toDouble(),
-    );
+    if (!live) {
+      cursor = Offset(
+        (cursor.dx + dx * _scale).clamp(0, display.width - 1).toDouble(),
+        (cursor.dy + dy * _scale).clamp(0, display.height - 1).toDouble(),
+      );
+    }
     _packet('MOVE', '0x01 · dx ${_sgn(dx)}  dy ${_sgn(dy)}');
     notifyListeners();
   }
@@ -176,7 +187,12 @@ class RemotePreview extends StatelessWidget {
           children: <Widget>[
             SizedBox(
               width: 142,
-              child: DecoratedBox(
+              child: ListenableBuilder(
+                listenable: model,
+                builder: (_, child) => Center(
+                  child: AspectRatio(aspectRatio: model.display.aspectRatio, child: child),
+                ),
+                child: DecoratedBox(
                 position: DecorationPosition.foreground,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(11),
@@ -195,6 +211,7 @@ class RemotePreview extends StatelessWidget {
                 ),
               ),
             ),
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Padding(
@@ -209,7 +226,7 @@ class RemotePreview extends StatelessWidget {
                         children: <Widget>[
                           Expanded(
                             child: Text(
-                              model.resolution ?? (host.isMac ? 'MACOS' : 'WINDOWS'),
+                              host.isMac ? 'MACOS' : 'WINDOWS',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: PT.mono(9).copyWith(color: P.text2),
@@ -359,7 +376,8 @@ class _MiniScreenState extends State<_MiniScreen>
   Duration _last = Duration.zero;
 
   final SpringOffset _cursor =
-      SpringOffset(const Offset(820, 430), response: 0.17, damping: 0.9);
+      SpringOffset(Offset.zero, response: 0.085, damping: 1);
+  int _screenRevision = -1;
   final SpringValue _press = SpringValue(1, response: 0.26, damping: 0.55);
   final SpringValue _overview = SpringValue(0, response: 0.6, damping: 0.86);
   final SpringValue _zoom = SpringValue(1, response: 0.5, damping: 0.75);
@@ -383,6 +401,7 @@ class _MiniScreenState extends State<_MiniScreen>
     _ticker = createTicker(_tick);
     final m = widget.model;
     _cursor.snap(m.cursor);
+    _screenRevision = m.screenRevision;
     _clickSeen = m.clickSerial;
     _overviewSeen = m.overviewSerial;
     _zoomSeen = m.zoomSerial;
@@ -409,6 +428,14 @@ class _MiniScreenState extends State<_MiniScreen>
   void _onModel() {
     final m = widget.model;
     _cursor.target = m.cursor;
+    if (_screenRevision != m.screenRevision) {
+      _screenRevision = m.screenRevision;
+      _cursor.snap(m.cursor);
+      _clicks.clear();
+      _menu = null;
+      _zoomHold = 0;
+      _zoom.snap(1);
+    }
     if (_reduce) _cursor.snap(m.cursor);
     if (m.clickSerial != _clickSeen) {
       _clickSeen = m.clickSerial;
@@ -606,14 +633,13 @@ class _MiniPainter extends CustomPainter {
     final isMac = s.widget.isMac;
     final w = size.width, h = size.height;
     if (w < 2 || h < 2) return;
-    final sx = (w - 1) / (m.display.width - 1);
-    final sy = (h - 1) / (m.display.height - 1);
+    Offset project(Offset p) => previewPoint(p, m.display, size);
 
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     final zoom = s._zoom.value;
     if ((zoom - 1).abs() > 0.002) {
-      final z = Offset(s._zoomAt.dx * sx, s._zoomAt.dy * sy);
+      final z = project(s._zoomAt);
       canvas.translate(z.dx, z.dy);
       canvas.scale(zoom, zoom);
       canvas.translate(-z.dx, -z.dy);
@@ -688,10 +714,11 @@ class _MiniPainter extends CustomPainter {
       }
     }
 
+    canvas.restore();
     // Drag selection rectangle.
     if (m.selecting) {
-      final a = Offset(m.selectFrom.dx * sx, m.selectFrom.dy * sy);
-      final b = Offset(s._cursor.value.dx * sx, s._cursor.value.dy * sy);
+      final a = project(m.selectFrom);
+      final b = project(s._cursor.value);
       final r = Rect.fromPoints(a, b);
       canvas.drawRect(r, Paint()..color = spec[0].fade(0.22));
       canvas.drawRect(
@@ -709,7 +736,8 @@ class _MiniPainter extends CustomPainter {
       final a = menu.r.value.clamp(0.0, 1.0);
       final k = 0.92 + 0.08 * menu.r.value;
       final mw = w * 0.26, mh = h * 0.36;
-      var mx = menu.at.dx * sx + 2, my = menu.at.dy * sy + 2;
+      final at = project(menu.at);
+      var mx = at.dx + 2, my = at.dy + 2;
       if (mx + mw > w) mx -= mw + 4;
       if (my + mh > h) my -= mh + 4;
       canvas.save();
@@ -741,7 +769,7 @@ class _MiniPainter extends CustomPainter {
     // Click ripples.
     for (final c in s._clicks) {
       final life = (1 - c.age / 0.75).clamp(0.0, 1.0);
-      final at = Offset(c.at.dx * sx, c.at.dy * sy);
+      final at = project(c.at);
       final color = c.button == 1 ? spec[2 % spec.length] : spec[spec.length - 1];
       canvas.drawCircle(
         at,
@@ -753,40 +781,27 @@ class _MiniPainter extends CustomPainter {
       );
     }
 
-    // Glide cursor (arrow), squashed on press.
-    final cur = Offset(s._cursor.value.dx * sx, s._cursor.value.dy * sy);
-    final k = s._press.value.clamp(0.6, 1.3);
-    canvas.save();
-    // Keep the arrow inside the thumbnail at the right/bottom edges.
-    canvas.translate(cur.dx.clamp(1.0, w - 1).toDouble(), cur.dy.clamp(1.0, h - 1).toDouble());
-    canvas.scale(cur.dx > w - 10 ? -k : k, cur.dy > h - 14 ? -k : k);
-    final arrow = Path()
-      ..moveTo(0, 0)
-      ..lineTo(0, 9.5)
-      ..lineTo(2.4, 7.4)
-      ..lineTo(4.1, 11)
-      ..lineTo(5.6, 10.3)
-      ..lineTo(4, 6.8)
-      ..lineTo(7.2, 6.8)
-      ..close();
-    canvas.drawPath(
-      arrow.shift(const Offset(0.4, 0.8)),
-      Paint()..color = Colors.black.fade(0.45),
-    );
-    canvas.drawPath(arrow, Paint()..color = Colors.white);
-    canvas.drawPath(
-      arrow,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.7
-        ..strokeJoin = StrokeJoin.round
-        ..color = Colors.black,
-    );
-    canvas.restore();
-
-    canvas.restore();
+    // The pointer stays in screen space even during the simulated zoom.
+    final cur = project(s._cursor.value);
+    final k = s._press.value.clamp(0.65, 1.1);
+    canvas.drawCircle(cur, 5.2 * k, Paint()..color = const Color(0xC2081120));
+    canvas.drawCircle(cur, 4.5 * k, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.25
+      ..color = spec.first);
+    canvas.drawCircle(cur, 2.6 * k, Paint()..color = Colors.white);
   }
 
   @override
   bool shouldRepaint(_MiniPainter old) => old.state != state;
+}
+
+/// Protect the full marker from the rounded corners without a dead zone
+/// along the edges. Only the thumbnail coordinates are inset.
+Offset previewPoint(Offset cursor, Size screen, Size thumbnail) {
+  final inset = math.min(7.5, thumbnail.shortestSide / 2);
+  final x = (cursor.dx / (screen.width - 1)).clamp(0.0, 1.0);
+  final y = (cursor.dy / (screen.height - 1)).clamp(0.0, 1.0);
+  return Offset(inset + x * (thumbnail.width - 2 * inset),
+      inset + y * (thumbnail.height - 2 * inset));
 }
