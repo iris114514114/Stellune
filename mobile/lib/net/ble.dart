@@ -63,7 +63,7 @@ class BleLink {
         .firstWhere((s) => s != BleStatus.unknown)
         .timeout(const Duration(seconds: 8));
     if (state != BleStatus.ready) {
-      throw StateError('Enable Bluetooth and allow AirWand Bluetooth access.');
+      throw StateError('Enable Bluetooth and allow Stellune Bluetooth access.');
     }
   }
 

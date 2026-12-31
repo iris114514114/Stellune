@@ -31,7 +31,7 @@ class AirWandApp extends StatelessWidget {
       child: ListenableBuilder(
         listenable: services.settings,
         builder: (context, _) => MaterialApp(
-          title: 'AirWand',
+          title: '星汐',
           debugShowCheckedModeBanner: false,
           theme: PrismTheme.light(),
           darkTheme: PrismTheme.dark(),

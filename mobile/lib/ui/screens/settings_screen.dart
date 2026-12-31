@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../net/control.dart';
+import '../../input/trackpad_engine.dart';
 import '../../net/hosts.dart';
 import '../../state/scope.dart';
 import '../../state/settings.dart';
@@ -64,7 +65,7 @@ class _Body extends StatelessWidget {
         SizedBox(
           height: 44,
           child: Row(children: <Widget>[
-            const Cap('AirWand · v1'),
+            const Cap('星汐 · Stellune 1.0.4'),
             const Spacer(),
             Pressable(
               onTap: () => Navigator.of(context).maybePop(),
@@ -173,10 +174,51 @@ class _Body extends StatelessWidget {
               spectrum: spectrum,
               onChanged: (v) {
                 st.haptics = v;
-                s.haptics.selection();
+                if (v) s.pad.feedback(TrackpadFeedback.tap);
               },
             ),
           ),
+          if (st.haptics) ...[
+            _Row(
+              label: 'Trackpad',
+              trailing: ModeSegmented<int>(
+                options: const [(0, 'Soft'), (1, 'Normal'), (2, 'Firm')],
+                value: st.padStrength,
+                onChanged: (level) {
+                  st.padStrength = level;
+                  s.pad.feedback(TrackpadFeedback.tap);
+                },
+              ),
+            ),
+            _Row(
+              label: 'Scroll ticks',
+              hint: 'Subtle steps while scrolling',
+              trailing: ModeSwitch(
+                spectrum: spectrum,
+                value: st.scrollTicks,
+                onChanged: (v) {
+                  st.scrollTicks = v;
+                  if (v) s.pad.feedback(TrackpadFeedback.scrollStart);
+                },
+              ),
+            ),
+            _Row(
+              label: 'Try haptics',
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                for (final (kind, label) in const [
+                  (TrackpadFeedback.tap, 'Click'),
+                  (TrackpadFeedback.rightClick, 'Right'),
+                  (TrackpadFeedback.dragLocked, 'Lock'),
+                ])
+                  Pressable(
+                    onTap: () => s.pad.feedback(kind),
+                    child: SizedBox(width: 56, height: 44, child: Center(
+                      child: Text(label, style: uiText(14, color: spectrum.first)),
+                    )),
+                  ),
+              ]),
+            ),
+          ],
           _Row(
             label: 'Appearance',
             trailing: ModeSegmented<ThemeMode>(

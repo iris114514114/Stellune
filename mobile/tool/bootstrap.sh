@@ -45,6 +45,23 @@ def write(path, text):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
+# Attach the iOS haptics channel to the same registry as Flutter plugins.
+delegate = os.path.join(root, 'ios', 'Runner', 'AppDelegate.swift')
+if os.path.isfile(delegate):
+    original = read(delegate)
+    header = '// AirWand trackpad haptics'
+    swift = original.split(header)[0].rstrip()
+    if 'TrackpadHaptics.install(' not in swift:
+        swift, count = re.subn(
+            r'(?m)^([ \t]*)GeneratedPluginRegistrant\.register\(with: ([\w.]+)\)',
+            r'\g<0>\n\1TrackpadHaptics.install(\2)', swift, count=1)
+        if count != 1:
+            raise SystemExit('Cannot locate Flutter plugin registry in AppDelegate.swift')
+    swift += '\n\n' + header + '\n' + read(os.path.join(root, 'tool', 'TrackpadHaptics.swift'))
+    if swift != original:
+        write(delegate, swift)
+        changed.append('iOS trackpad haptics')
+
 # --------------------------------------------------------------- Android
 manifest = os.path.join(root, "android", "app", "src", "main", "AndroidManifest.xml")
 if os.path.isfile(manifest):
@@ -168,10 +185,11 @@ if os.path.isfile(plist_path):
     with open(plist_path, "rb") as f:
         plist = plistlib.load(f)
     before = dict(plist)
-    plist["CFBundleDisplayName"] = "AirWand"
-    plist["NSBluetoothAlwaysUsageDescription"] = "AirWand connects to nearby Windows PCs for Bluetooth trackpad and keyboard control."
+    plist["CFBundleDisplayName"] = "星汐"
+    plist["CFBundleName"] = "Stellune"
+    plist["NSBluetoothAlwaysUsageDescription"] = "星汐 connects to nearby Windows PCs for Bluetooth trackpad and keyboard control."
     plist["NSLocalNetworkUsageDescription"] = (
-        "AirWand finds your computers on this Wi-Fi network and sends your "
+        "星汐 finds your computers on this Wi-Fi network and sends your "
         "trackpad, keyboard and media controls to them."
     )
     services = list(plist.get("NSBonjourServices") or [])

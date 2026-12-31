@@ -1,7 +1,7 @@
 name: airwand
 description: AirWand turns your phone into a premium trackpad, air pointer, keyboard and media remote for your Mac and Windows computers.
 publish_to: "none"
-version: 1.0.3+4
+version: 1.0.4+5
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

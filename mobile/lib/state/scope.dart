@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../net/control.dart';
+import '../input/pad_haptics.dart';
 import '../net/hosts.dart';
 import 'identity.dart';
 import 'settings.dart';
@@ -69,6 +70,7 @@ class AirWandServices {
   final HostStore hosts;
   final ControlClient control;
   final Haptics haptics;
+  late final PadHaptics pad = PadHaptics(settings);
 
   static Future<AirWandServices> create(SharedPreferences prefs) async {
     final settings = AppSettings(prefs);

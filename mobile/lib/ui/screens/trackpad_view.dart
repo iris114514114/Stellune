@@ -112,6 +112,8 @@ class _TrackpadViewState extends State<TrackpadView>
         },
         scroll: (dx, dy) {
           control.scroll(dx, dy);
+          _s.pad.scroll(math.max(dx.abs(), dy.abs()),
+              touching: _stripOn || _e.fingerCount >= 2);
           m.scrollBy(dx, dy);
           m.action('Scrolling');
         },
@@ -172,44 +174,36 @@ class _TrackpadViewState extends State<TrackpadView>
   }
 
   void _onFeedback(TrackpadFeedback kind, Offset at) {
-    final h = _s.haptics;
+    _s.pad.feedback(kind);
     final m = widget.model;
     final sp = widget.spectral;
     switch (kind) {
       case TrackpadFeedback.tap:
-        h.selection();
         sp.ripple(at);
         m.action('Click');
       case TrackpadFeedback.multiTap:
-        h.selection();
         sp.ripple(at);
         m.action('Double click');
       case TrackpadFeedback.rightClick:
-        h.light();
         sp.ripple(at);
         m.action('Right click');
       case TrackpadFeedback.middleClick:
-        h.light();
         sp.ripple(at);
         m.action('Middle click');
       case TrackpadFeedback.dragStart:
-        h.medium();
         sp.ripple(at);
         m.action('Dragging');
         _setBadge(_Badge.dragging);
       case TrackpadFeedback.dragLocked:
-        h.selection();
         m.action('Drag lock');
         _setBadge(_Badge.locked);
       case TrackpadFeedback.dragEnd:
-        h.light();
         sp.ripple(at);
         m.action('Dropped');
         _setBadge(_Badge.none);
       case TrackpadFeedback.zoom:
-        h.selection();
+        break;
       case TrackpadFeedback.gesture:
-        h.light();
         sp.ripple(at);
       case TrackpadFeedback.scrollStart:
         m.action('Scrolling');
@@ -281,6 +275,7 @@ class _TrackpadViewState extends State<TrackpadView>
   // ------------------------------------------------------------ pointers
 
   void _down(PointerDownEvent e) {
+    _s.pad.prepare();
     _e.pointerDown(e.pointer, e.localPosition, e.timeStamp.inMicroseconds);
     _lights[e.pointer] = _FingerLight(e.pointer, e.localPosition);
     if (_e.isDragging && _badge == _Badge.locked) _setBadge(_Badge.dragging);
@@ -333,6 +328,8 @@ class _TrackpadViewState extends State<TrackpadView>
   }
 
   void _stripDown(PointerDownEvent e) {
+    _s.pad.prepare();
+    _s.pad.resetScroll();
     _e.stripDown(e.pointer, e.localPosition, e.timeStamp.inMicroseconds);
     setState(() => _stripOn = true);
   }
@@ -350,10 +347,12 @@ class _TrackpadViewState extends State<TrackpadView>
   void _lr(int button, bool down) {
     if (down) {
       if (_lrDown != null) return;
-      _s.haptics.selection();
+      _s.pad.feedback(button == MouseButton.left
+          ? TrackpadFeedback.tap : TrackpadFeedback.rightClick);
       setState(() => _lrDown = button);
     } else {
       if (_lrDown != button) return;
+      _s.pad.release();
       setState(() => _lrDown = null);
     }
     _s.control.button(button, down);

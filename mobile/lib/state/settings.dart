@@ -11,6 +11,8 @@ class AppSettings extends ChangeNotifier {
     _scrollSpeed = _prefs.getDouble(_kScroll) ?? 1.0;
     _naturalScroll = _prefs.getBool(_kNatural) ?? true;
     _haptics = _prefs.getBool(_kHaptics) ?? true;
+    _padStrength = (_prefs.getInt(_kStrength) ?? 2).clamp(0, 2);
+    _scrollTicks = _prefs.getBool(_kTicks) ?? true;
     _tapToClick = _prefs.getBool(_kTap) ?? true;
     _themeMode = _parseTheme(_prefs.getString(_kTheme));
     _deviceName = _prefs.getString(_kName) ?? _defaultDeviceName();
@@ -26,6 +28,8 @@ class AppSettings extends ChangeNotifier {
   static const String _kScroll = 'orbit.scrollSpeed';
   static const String _kNatural = 'orbit.naturalScroll';
   static const String _kHaptics = 'orbit.haptics';
+  static const String _kStrength = 'orbit.padStrength';
+  static const String _kTicks = 'orbit.scrollTicks';
   static const String _kTap = 'orbit.tapToClick';
   static const String _kTheme = 'orbit.theme';
   static const String _kName = 'orbit.deviceName';
@@ -37,6 +41,8 @@ class AppSettings extends ChangeNotifier {
   late double _scrollSpeed;
   late bool _naturalScroll;
   late bool _haptics;
+  late int _padStrength;
+  late bool _scrollTicks;
   late bool _tapToClick;
   late ThemeMode _themeMode;
   late String _deviceName;
@@ -46,6 +52,8 @@ class AppSettings extends ChangeNotifier {
   double get scrollSpeed => _scrollSpeed;
   bool get naturalScroll => _naturalScroll;
   bool get haptics => _haptics;
+  int get padStrength => _padStrength;
+  bool get scrollTicks => _scrollTicks;
   bool get tapToClick => _tapToClick;
   ThemeMode get themeMode => _themeMode;
   String get deviceName => _deviceName;
@@ -77,6 +85,18 @@ class AppSettings extends ChangeNotifier {
   set haptics(bool v) {
     _haptics = v;
     _prefs.setBool(_kHaptics, v);
+    notifyListeners();
+  }
+
+  set padStrength(int v) {
+    _padStrength = v.clamp(0, 2);
+    _prefs.setInt(_kStrength, _padStrength);
+    notifyListeners();
+  }
+
+  set scrollTicks(bool v) {
+    _scrollTicks = v;
+    _prefs.setBool(_kTicks, v);
     notifyListeners();
   }
 

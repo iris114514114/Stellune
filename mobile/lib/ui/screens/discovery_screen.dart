@@ -143,7 +143,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
         if (!mounted || !_bluetooth || _peripherals.containsKey(device.id)) return;
         _peripherals[device.id] = DiscoveredHost(
           id: device.id,
-          name: device.name.isEmpty ? 'AirWand PC' : device.name,
+          name: device.name.isEmpty ? 'Stellune PC' : device.name,
           os: HostOs.windows,
           address: 'Bluetooth',
           port: Proto.port,
@@ -336,10 +336,10 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
                   const SizedBox(height: 6),
                   _cap(
                     _bluetooth
-                        ? (_scanError ?? 'Run AirWand BLE on your Windows PC')
+                        ? (_scanError ?? 'Run Stellune on your Windows PC')
                         : _showTip && hosts.isEmpty
-                        ? 'Same Wi-Fi? Open AirWand on the computer, or enter its IP'
-                        : 'Install AirWand for Mac or Windows on the computer you want to control',
+                        ? 'Same Wi-Fi? Open Stellune on the computer, or enter its IP'
+                        : 'Install Stellune for Mac or Windows on the computer you want to control',
                     align: TextAlign.center,
                   ),
                 ],

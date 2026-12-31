@@ -113,7 +113,7 @@ class PairingSession extends ChangeNotifier {
       }
       if ((hello['v'] as num?)?.toInt() != Proto.version) {
         throw const _PairingFailure(
-          'This computer runs a different AirWand version. Update both apps.',
+          'This computer runs a different Stellune version. Update both apps.',
         );
       }
       final hostIdHex = (hello['hostId'] as String? ?? '').toLowerCase();
@@ -194,7 +194,7 @@ class PairingSession extends ChangeNotifier {
     } catch (e) {
       debugPrint('AirWand pairing error: $e');
       _fail(bleId == null ? 'Something went wrong while pairing.'
-          : 'Bluetooth pairing failed. Check AirWand BLE on Windows and try again.');
+          : 'Bluetooth pairing failed. Check Stellune on Windows and try again.');
     } finally {
       try {
         await lines?.cancel();
@@ -234,7 +234,7 @@ class PairingSession extends ChangeNotifier {
     final code = e.osError?.errorCode;
     // ECONNREFUSED: 61 (darwin), 111 (linux/android)
     if (code == 61 || code == 111) {
-      return 'AirWand is not running on that computer.';
+      return 'Stellune is not running on that computer.';
     }
     // EHOSTUNREACH / ENETUNREACH
     if (code == 65 || code == 113 || code == 51 || code == 101) {
