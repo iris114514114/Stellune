@@ -99,6 +99,8 @@ pub enum Message {
     Media(u8),
     Aim { yaw: f32, pitch: f32 },
     Ping,
+    WatchCursor,
+    CursorPong { echo_seq: u32, os: u8, client_session: u32, monitor: [u32; 7] },
     Pong { echo_seq: u32, os: u8, preview: Option<[u32; 5]> },
     Bye,
 }
@@ -166,8 +168,8 @@ impl Message {
             Message::Text(_) => TEXT,
             Message::Media(_) => MEDIA,
             Message::Aim { .. } => AIM,
-            Message::Ping => PING,
-            Message::Pong { .. } => PONG,
+            Message::Ping | Message::WatchCursor => PING,
+            Message::Pong { .. } | Message::CursorPong { .. } => PONG,
             Message::Bye => BYE,
         }
     }
@@ -207,6 +209,16 @@ impl Message {
                         out.extend_from_slice(&field.to_be_bytes());
                     }
                 }
+            }
+            Message::WatchCursor => out.extend_from_slice(b"AWP2"),
+            Message::CursorPong { echo_seq, os, client_session, monitor } => {
+                out.extend_from_slice(&echo_seq.to_be_bytes());
+                out.push(*os);
+                out.extend_from_slice(b"AWP2");
+                for field in monitor {
+                    out.extend_from_slice(&field.to_be_bytes());
+                }
+                out.extend_from_slice(&client_session.to_be_bytes());
             }
             Message::Ping | Message::Bye => {}
         }
@@ -260,7 +272,12 @@ impl Message {
                 let (yaw, pitch) = finite_pair(ty, f32_at(p, 0), f32_at(p, 4))?;
                 Message::Aim { yaw, pitch }
             }
+            PING if p == b"AWP2" => Message::WatchCursor,
             PING => Message::Ping,
+            PONG if p.len() >= 41 && &p[5..9] == b"AWP2" => Message::CursorPong {
+                echo_seq: u32_at(p, 0), os: p[4], client_session: u32_at(p, 37),
+                monitor: std::array::from_fn(|i| u32_at(p, 9 + i * 4)),
+            },
             PONG => {
                 need(5)?;
                 let preview = (p.len() >= 29 && &p[5..9] == b"AWP1")
@@ -481,6 +498,10 @@ a919ceb796abcb6891e316d81ee0beaddb0120913975e519fb9c1ca001";
             (Message::Media(6), "08 06"),
             (Message::Aim { yaw: 0.25, pitch: -1.0 }, "09 3e800000 bf800000"),
             (Message::Ping, "0a"),
+            (Message::WatchCursor, "0a 41575032"),
+            (Message::CursorPong { echo_seq: 42, os: 1, client_session: 7,
+                monitor: [1920, 1200, 0, 1199, 144, (-1920i32) as u32, 0] },
+             "0b 0000002a 01 41575032 00000780 000004b0 00000000 000004af 00000090 fffff880 00000000 00000007"),
             (Message::Pong { echo_seq: 0x0102_0304, os: 1, preview: None }, "0b 01020304 01"),
             (Message::Pong { echo_seq: 42, os: 1, preview: Some([2560, 1600, 2559, 1599, 144]) },
              "0b 0000002a 01 41575031 00000a00 00000640 000009ff 0000063f 00000090"),
@@ -525,6 +546,9 @@ a919ceb796abcb6891e316d81ee0beaddb0120913975e519fb9c1ca001";
             Message::Media(4),
             Message::Aim { yaw: -0.1, pitch: 0.05 },
             Message::Ping,
+            Message::WatchCursor,
+            Message::CursorPong { echo_seq: 42, os: 1, client_session: 7,
+                monitor: [1920, 1200, 0, 1199, 144, (-1920i32) as u32, 0] },
             Message::Pong { echo_seq: 4_000_000_000, os: HOST_OS_CODE, preview: Some([1920, 1200, 0, 0, 96]) },
             Message::Bye,
         ];

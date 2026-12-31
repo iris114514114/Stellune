@@ -71,7 +71,7 @@ fn cursor_pos() -> Option<(i32, i32)> {
 
 // Report the whole monitor containing the pointer, including the taskbar.
 // Normalize the origin here: secondary monitors may have negative coordinates.
-pub fn cursor_preview() -> Option<[u32; 5]> {
+pub fn cursor_preview() -> Option<[u32; 7]> {
     let (x, y) = cursor_pos()?;
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -89,7 +89,8 @@ pub fn cursor_preview() -> Option<[u32; 5]> {
         return None;
     }
     Some([w as u32, h as u32, (x - r.left).clamp(0, w - 1) as u32,
-          (y - r.top).clamp(0, h - 1) as u32, (dpi_scale((x, y)) * 96.0).round() as u32])
+          (y - r.top).clamp(0, h - 1) as u32, (dpi_scale((x, y)) * 96.0).round() as u32,
+          r.left as u32, r.top as u32])
 }
 
 /// Physical pixels per logical point of the monitor under `p` (1.0 when the process is not

@@ -269,7 +269,7 @@ impl Injector {
             Message::Text(ref s) => self.text(s),
             Message::Media(id) => be.media(id),
             Message::Aim { yaw, pitch } => self.aim(yaw, pitch),
-            Message::Ping | Message::Pong { .. } | Message::Bye => {}
+            Message::Ping | Message::WatchCursor | Message::CursorPong { .. } | Message::Pong { .. } | Message::Bye => {}
         }
     }
 

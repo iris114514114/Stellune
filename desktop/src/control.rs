@@ -35,6 +35,28 @@ struct DeviceSession {
     replay: ReplayGuard,
     last_seen: Instant,
     connected: bool,
+    watch: Option<CursorWatch>,
+}
+
+struct CursorWatch {
+    to: SocketAddr,
+    session: u32,
+    echo_seq: u32,
+    monitor: [u32; 7],
+    next: Instant,
+    expires: Instant,
+}
+
+fn sample_interval(to: SocketAddr) -> Duration {
+    // The BLE bridge uses loopback. Leave airtime for controller input/audio.
+    Duration::from_millis(if to.ip().is_loopback() { 80 } else { 32 })
+}
+
+fn monitor_sample() -> Option<[u32; 7]> {
+    #[cfg(windows)]
+    { input::cursor_preview() }
+    #[cfg(not(windows))]
+    { None }
 }
 
 struct Control {
@@ -80,6 +102,7 @@ impl Control {
         // receive with WSAEMSGSIZE, which would otherwise stall the loop (oversized packets
         // are dropped below instead).
         let mut buf = vec![0u8; 65_536];
+        let mut timeout = TICK;
         loop {
             if self.app.shutdown.load(Ordering::SeqCst) {
                 self.injector.shutdown(); // releases held input, then joins the thread
@@ -109,6 +132,10 @@ impl Control {
             }
 
             self.watchdog();
+            let interval = self.stream_cursor();
+            if interval != timeout && self.socket.set_read_timeout(Some(interval)).is_ok() {
+                timeout = interval;
+            }
             self.recheck_permission();
         }
     }
@@ -136,12 +163,16 @@ impl Control {
             replay: ReplayGuard::default(),
             last_seen: now,
             connected: false,
+            watch: None,
         });
         if !session.replay.accept(plain.session, plain.seq) {
             return;
         }
         session.last_seen = now;
         session.name = name;
+        if session.watch.as_ref().is_some_and(|w| w.session != plain.session || w.to != from) {
+            session.watch = None;
+        }
         let mut changed = false;
         if !session.connected && plain.msg != Message::Bye {
             session.connected = true;
@@ -150,8 +181,26 @@ impl Control {
         }
 
         match plain.msg {
-            Message::Ping => self.send_pong(&device_id, &key, plain.seq, from),
+            Message::Ping | Message::WatchCursor => {
+                let sample = if self.app.is_paused() { None } else { monitor_sample() };
+                session.watch = None;
+                let msg = match (plain.msg, sample) {
+                    (Message::WatchCursor, Some(monitor)) => {
+                        session.watch = Some(CursorWatch {
+                            to: from, session: plain.session, echo_seq: plain.seq, monitor,
+                            next: now + sample_interval(from), expires: now + CONNECTED_WINDOW,
+                        });
+                        Message::CursorPong { echo_seq: plain.seq, os: HOST_OS_CODE, client_session: plain.session, monitor }
+                    }
+                    (_, sample) => Message::Pong {
+                        echo_seq: plain.seq, os: HOST_OS_CODE,
+                        preview: sample.map(|m| [m[0], m[1], m[2], m[3], m[4]]),
+                    },
+                };
+                self.send_pong(&device_id, &key, msg, from);
+            }
             Message::Bye => {
+                session.watch = None;
                 self.injector.release_all();
                 if session.connected {
                     session.connected = false;
@@ -159,7 +208,7 @@ impl Control {
                 }
                 log::info!("{} said goodbye", session.name);
             }
-            Message::Pong { .. } => {}
+            Message::Pong { .. } | Message::CursorPong { .. } => {}
             ref msg => {
                 if !self.app.is_paused() {
                     self.injector.send(msg.clone());
@@ -172,21 +221,51 @@ impl Control {
         }
     }
 
-    fn send_pong(&mut self, device_id: &DeviceId, key: &protocol::SessionKey, echo_seq: u32, to: SocketAddr) {
+    fn stream_cursor(&mut self) -> Duration {
+        let now = Instant::now();
+        let paused = self.app.is_paused();
+        let mut timeout = TICK;
+        let mut updates = Vec::new();
+        let mut sample = None;
+        for (id, s) in &mut self.sessions {
+            let Some(w) = &mut s.watch else { continue };
+            if paused || !s.connected || now >= w.expires {
+                s.watch = None;
+                continue;
+            }
+            let interval = sample_interval(w.to);
+            if now >= w.next {
+                w.next = now + interval;
+                if let Some(monitor) = *sample.get_or_insert_with(monitor_sample) {
+                    if monitor != w.monitor {
+                        w.monitor = monitor;
+                        updates.push((*id, w.to, Message::CursorPong {
+                            echo_seq: w.echo_seq, os: HOST_OS_CODE, client_session: w.session, monitor,
+                        }));
+                    }
+                }
+            }
+            timeout = timeout.min(w.next.saturating_duration_since(now).max(Duration::from_millis(1)));
+        }
+        for (id, to, msg) in updates {
+            if let Some((key, _)) = self.app.lookup(&id) {
+                self.send_pong(&id, &key, msg, to);
+            }
+        }
+        timeout
+    }
+
+    fn send_pong(&mut self, device_id: &DeviceId, key: &protocol::SessionKey, msg: Message, to: SocketAddr) {
         self.host_seq = self.host_seq.wrapping_add(1);
         if self.host_seq == 0 {
             // Start a new host session instead of wrapping (keeps seq strictly increasing).
             self.host_session = crypto::random_u32();
             self.host_seq = 1;
         }
-        #[cfg(windows)]
-        let preview = if self.app.is_paused() { None } else { input::cursor_preview() };
-        #[cfg(not(windows))]
-        let preview = None;
         let plain = Plaintext {
             session: self.host_session,
             seq: self.host_seq,
-            msg: Message::Pong { echo_seq, os: HOST_OS_CODE, preview },
+            msg,
         };
         let packet = protocol::seal(device_id, key, &plain, &crypto::random_bytes());
         if let Err(e) = self.socket.send_to(&packet, to) {
