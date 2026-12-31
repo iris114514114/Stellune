@@ -21,6 +21,10 @@ on:
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
     inputs:
+      windows_only:
+        description: "Build and test only Windows"
+        type: boolean
+        default: false
       release_tag:
         description: "Create/update a GitHub Release with this tag (e.g. v0.1.0). Empty = build only."
         required: false
@@ -42,7 +46,7 @@ jobs:
   macos:
     name: macOS (universal)
     # Dependabot PRs skip the scarce macOS runners; Linux/Windows jobs still check them.
-    if: github.actor != 'dependabot[bot]'
+    if: github.actor != 'dependabot[bot]' && (!inputs.windows_only || inputs.release_tag != '')
     runs-on: macos-latest
     defaults:
       run:

@@ -179,10 +179,14 @@ impl Control {
             self.host_session = crypto::random_u32();
             self.host_seq = 1;
         }
+        #[cfg(windows)]
+        let preview = if self.app.is_paused() { None } else { input::cursor_preview() };
+        #[cfg(not(windows))]
+        let preview = None;
         let plain = Plaintext {
             session: self.host_session,
             seq: self.host_seq,
-            msg: Message::Pong { echo_seq, os: HOST_OS_CODE },
+            msg: Message::Pong { echo_seq, os: HOST_OS_CODE, preview },
         };
         let packet = protocol::seal(device_id, key, &plain, &crypto::random_bytes());
         if let Err(e) = self.socket.send_to(&packet, to) {

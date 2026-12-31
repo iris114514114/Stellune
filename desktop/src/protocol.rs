@@ -99,7 +99,7 @@ pub enum Message {
     Media(u8),
     Aim { yaw: f32, pitch: f32 },
     Ping,
-    Pong { echo_seq: u32, os: u8 },
+    Pong { echo_seq: u32, os: u8, preview: Option<[u32; 5]> },
     Bye,
 }
 
@@ -198,9 +198,15 @@ impl Message {
                 out.extend_from_slice(&usage.to_be_bytes());
             }
             Message::Text(s) => out.extend_from_slice(s.as_bytes()),
-            Message::Pong { echo_seq, os } => {
+            Message::Pong { echo_seq, os, preview } => {
                 out.extend_from_slice(&echo_seq.to_be_bytes());
                 out.push(*os);
+                if let Some(fields) = preview {
+                    out.extend_from_slice(b"AWP1");
+                    for field in fields {
+                        out.extend_from_slice(&field.to_be_bytes());
+                    }
+                }
             }
             Message::Ping | Message::Bye => {}
         }
@@ -257,7 +263,9 @@ impl Message {
             PING => Message::Ping,
             PONG => {
                 need(5)?;
-                Message::Pong { echo_seq: u32_at(p, 0), os: p[4] }
+                let preview = (p.len() >= 29 && &p[5..9] == b"AWP1")
+                    .then(|| std::array::from_fn(|i| u32_at(p, 9 + i * 4)));
+                Message::Pong { echo_seq: u32_at(p, 0), os: p[4], preview }
             }
             BYE => Message::Bye,
             other => return Err(PacketError::UnknownType(other)),
@@ -440,7 +448,7 @@ a919ceb796abcb6891e316d81ee0beaddb0120913975e519fb9c1ca001";
         assert_eq!(hex::encode(seal(&device_id(), &key(), &key_msg, &nonce())), KEY_PACKET_HEX);
         assert_eq!(open(&hex::decode(KEY_PACKET_HEX).unwrap(), &key()).unwrap(), key_msg);
 
-        let pong = Plaintext { session: 0x0a0b_0c0d, seq: 1, msg: Message::Pong { echo_seq: 0x0102_0304, os: 1 } };
+        let pong = Plaintext { session: 0x0a0b_0c0d, seq: 1, msg: Message::Pong { echo_seq: 0x0102_0304, os: 1, preview: None } };
         assert_eq!(hex::encode(seal(&device_id(), &key(), &pong, &nonce())), PONG_PACKET_HEX);
         assert_eq!(open(&hex::decode(PONG_PACKET_HEX).unwrap(), &key()).unwrap(), pong);
     }
@@ -473,7 +481,9 @@ a919ceb796abcb6891e316d81ee0beaddb0120913975e519fb9c1ca001";
             (Message::Media(6), "08 06"),
             (Message::Aim { yaw: 0.25, pitch: -1.0 }, "09 3e800000 bf800000"),
             (Message::Ping, "0a"),
-            (Message::Pong { echo_seq: 0x0102_0304, os: 1 }, "0b 01020304 01"),
+            (Message::Pong { echo_seq: 0x0102_0304, os: 1, preview: None }, "0b 01020304 01"),
+            (Message::Pong { echo_seq: 42, os: 1, preview: Some([2560, 1600, 2559, 1599, 144]) },
+             "0b 0000002a 01 41575031 00000a00 00000640 000009ff 0000063f 00000090"),
             (Message::Bye, "0c"),
         ];
         for (msg, body) in cases {
@@ -493,7 +503,7 @@ a919ceb796abcb6891e316d81ee0beaddb0120913975e519fb9c1ca001";
         );
         assert_eq!(
             Message::decode(msg_type::PONG, &[0, 0, 1, 0, 0]),
-            Ok(Message::Pong { echo_seq: 256, os: 0 })
+            Ok(Message::Pong { echo_seq: 256, os: 0, preview: None })
         );
         assert_eq!(Message::decode(msg_type::BUTTON, &[0, 7]), Ok(Message::Button { button: 0, down: true }));
         assert_eq!(Message::decode(msg_type::PING, &[1, 2, 3]), Ok(Message::Ping));
@@ -515,7 +525,7 @@ a919ceb796abcb6891e316d81ee0beaddb0120913975e519fb9c1ca001";
             Message::Media(4),
             Message::Aim { yaw: -0.1, pitch: 0.05 },
             Message::Ping,
-            Message::Pong { echo_seq: 4_000_000_000, os: HOST_OS_CODE },
+            Message::Pong { echo_seq: 4_000_000_000, os: HOST_OS_CODE, preview: Some([1920, 1200, 0, 0, 96]) },
             Message::Bye,
         ];
         for (i, msg) in msgs.into_iter().enumerate() {

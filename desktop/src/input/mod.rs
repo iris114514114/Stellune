@@ -27,6 +27,8 @@ use mac as platform;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
+pub use win::cursor_preview;
+#[cfg(windows)]
 use win as platform;
 
 #[cfg(not(any(target_os = "macos", windows)))]
