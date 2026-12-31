@@ -11,12 +11,16 @@ use crate::app::App;
 
 pub enum MenuAction {
     TogglePause,
+    #[cfg(windows)]
+    ToggleStartup,
     ForgetAll,
     Quit,
 }
 
 struct MenuIds {
     pause: MenuId,
+    #[cfg(windows)]
+    startup: MenuId,
     forget_all: MenuId,
     quit: MenuId,
 }
@@ -54,6 +58,10 @@ impl Tray {
     }
 
     pub fn action_for(&self, id: &MenuId) -> Option<MenuAction> {
+        #[cfg(windows)]
+        if *id == self.ids.startup {
+            return Some(MenuAction::ToggleStartup);
+        }
         if *id == self.ids.pause {
             Some(MenuAction::TogglePause)
         } else if *id == self.ids.forget_all {
@@ -67,7 +75,7 @@ impl Tray {
 }
 
 fn tooltip(app: &App) -> String {
-    format!("AirWand — {}", app.status_line())
+    format!("星汐 Stellune — {}", app.status_line())
 }
 
 fn build_menu(app: &App) -> Result<(Menu, MenuIds)> {
@@ -78,7 +86,7 @@ fn build_menu(app: &App) -> Result<(Menu, MenuIds)> {
     let host = MenuItem::new(format!("This computer: {}", app.host_name()), false, None);
     menu.append(&host)?;
     if !app.input_permitted.load(Ordering::Relaxed) {
-        let warn = MenuItem::new("⚠ Allow AirWand in Settings → Privacy & Security → Accessibility", false, None);
+        let warn = MenuItem::new("⚠ Allow 星汐 Stellune in Settings → Privacy & Security → Accessibility", false, None);
         menu.append(&warn)?;
     }
     menu.append(&PredefinedMenuItem::separator())?;
@@ -86,12 +94,21 @@ fn build_menu(app: &App) -> Result<(Menu, MenuIds)> {
     let pause_label = if app.is_paused() { "Resume control" } else { "Pause control" };
     let pause = MenuItem::new(pause_label, true, None);
     menu.append(&pause)?;
+    #[cfg(windows)]
+    let startup = {
+        use tray_icon::menu::CheckMenuItem;
+        let callback = crate::STARTUP.get();
+        let enabled = callback.is_some_and(|f| f(0) == 1);
+        let item = CheckMenuItem::new("开机自启 / Start at sign-in", callback.is_some(), enabled, None);
+        menu.append(&item)?;
+        item.id().clone()
+    };
 
     let devices = Submenu::new("Paired devices", true);
     let paired = app.paired_devices();
     let connected = app.connected_names();
     if paired.is_empty() {
-        devices.append(&MenuItem::new("No paired devices — open AirWand on your phone", false, None))?;
+        devices.append(&MenuItem::new("No paired devices — open 星汐 Stellune on your phone", false, None))?;
     } else {
         for d in &paired {
             let dot = if connected.contains(&d.name) { "● " } else { "○ " };
@@ -109,14 +126,17 @@ fn build_menu(app: &App) -> Result<(Menu, MenuIds)> {
     menu.append(&devices)?;
 
     menu.append(&PredefinedMenuItem::separator())?;
-    let quit = MenuItem::new("Quit AirWand", true, None);
+    let quit = MenuItem::new("Quit 星汐 Stellune", true, None);
     menu.append(&quit)?;
 
-    let ids = MenuIds { pause: pause.id().clone(), forget_all: forget_all.id().clone(), quit: quit.id().clone() };
+    let ids = MenuIds {
+        #[cfg(windows)]
+        startup,
+        pause: pause.id().clone(), forget_all: forget_all.id().clone(), quit: quit.id().clone() };
     Ok((menu, ids))
 }
 
-/// Draws the AirWand mark (a diagonal wand with a four-point sparkle at its tip) into an
+/// Draws the 星汐 Stellune mark (a diagonal wand with a four-point sparkle at its tip) into an
 /// RGBA buffer, so the tray needs no image decoder. macOS: black + alpha, used as a
 /// template image (the menu bar tints it). Windows: the Prism spectrum, cobalt → violet
 /// wand with a cyan sparkle, readable on both light and dark taskbars.
@@ -176,6 +196,12 @@ fn draw_icon(size: u32) -> Vec<u8> {
     px
 }
 
+#[cfg(windows)]
+fn make_icon() -> Result<Icon> {
+    Ok(Icon::from_rgba(include_bytes!("../windows/tray.rgba").to_vec(), 32, 32)?)
+}
+
+#[cfg(not(windows))]
 fn make_icon() -> Result<Icon> {
     let size = if cfg!(target_os = "macos") { 44 } else { 32 };
     Ok(Icon::from_rgba(draw_icon(size), size, size)?)

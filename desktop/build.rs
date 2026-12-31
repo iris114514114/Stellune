@@ -1,4 +1,4 @@
-//! Embeds the AirWand icon and version info into the Windows executable.
+//! Embeds the 星汐 Stellune icon and version info into the Windows executable.
 
 fn main() {
     println!("cargo:rerun-if-changed=windows/airwand.ico");
@@ -6,8 +6,8 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("windows/airwand.ico");
-        res.set("ProductName", "AirWand");
-        res.set("FileDescription", "AirWand");
+        res.set("ProductName", "星汐 Stellune");
+        res.set("FileDescription", "星汐 Stellune");
         if let Err(e) = res.compile() {
             println!("cargo:warning=could not embed the Windows icon: {e}");
         }

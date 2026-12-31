@@ -135,17 +135,17 @@ jobs:
       - name: cargo test
         run: cargo test
 
-      - name: cargo build --release
-        run: cargo build --release
+      - name: Build Windows receiver library
+        run: cargo build --lib --release
 
-      - name: Build Windows Bluetooth companion
+      - name: Build Stellune
         shell: pwsh
         run: ./windows/ble/build.ps1
 
-      - name: Collect airwand.exe
+      - name: Collect Stellune
         run: |
           mkdir -p dist
-          cp target/release/airwand.exe dist/airwand-windows-x64.exe
+          cp target/release/airwand_core.dll dist/airwand_core.dll
           cp scripts/firewall-windows.ps1 dist/firewall-windows.ps1
           ls -la dist
 
@@ -154,8 +154,8 @@ jobs:
         with:
           name: airwand-windows
           path: |
-            desktop/dist/airwand-windows-x64.exe
-            desktop/dist/AirWandBLE.exe
+            desktop/dist/airwand_core.dll
+            desktop/dist/Stellune.exe
             desktop/dist/firewall-windows.ps1
           if-no-files-found: error
           retention-days: 30
@@ -185,7 +185,8 @@ jobs:
           name: AirWand ${{ inputs.release_tag || github.ref_name }}
           files: |
             release-assets/AirWand-macos-universal.zip
-            release-assets/airwand-windows-x64.exe
+            release-assets/Stellune.exe
+            release-assets/airwand_core.dll
             release-assets/firewall-windows.ps1
           fail_on_unmatched_files: true
           generate_release_notes: true

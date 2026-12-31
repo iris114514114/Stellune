@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
-using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Reflection;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -15,9 +16,12 @@ using Microsoft.Win32;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 
-// GATT peripheral for the unmodified Windows agent. Only the agent owns keys,
+[assembly: AssemblyTitle("星汐 Stellune")]
+[assembly: AssemblyProduct("Stellune")]
+[assembly: AssemblyVersion("1.0.4.0")]
+// One Windows process. Only the in-process Rust receiver owns keys,
 // approves pairing, validates datagrams and injects input.
-internal sealed class AirWandBLE : ApplicationContext
+internal sealed class Stellune
 {
     const int Port = 47821;
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -27,7 +31,7 @@ internal sealed class AirWandBLE : ApplicationContext
     const string ChannelId = "2ec74321-59a0-47fc-a56f-f1c31118e533";
     static readonly string LogPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AirWand", "ble.log");
-    readonly NotifyIcon tray = new NotifyIcon();
+
     readonly SemaphoreSlim writes = new SemaphoreSlim(1);
     readonly SemaphoreSlim notifications = new SemaphoreSlim(1);
     readonly MemoryStream partial = new MemoryStream();
@@ -43,6 +47,27 @@ internal sealed class AirWandBLE : ApplicationContext
     UdpClient control;
     TcpClient pairing;
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int StartupCallback(int toggle);
+    static readonly StartupCallback Startup = StartupAction;
+
+    [DllImport("airwand_core.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    static extern void run_receiver(StartupCallback callback);
+
+    static int StartupAction(int toggle)
+    {
+        try
+        {
+            bool enabled;
+            using (var key = Registry.CurrentUser.OpenSubKey(RunKey))
+                enabled = key != null && StartupCommand.Equals(key.GetValue(StartupName));
+            if (toggle != 0) SetStartup(enabled = !enabled);
+            return enabled ? 1 : 0;
+        }
+        catch (Exception e) { Log("Startup preference: " + e.Message); return -1; }
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -51,40 +76,16 @@ internal sealed class AirWandBLE : ApplicationContext
             SetStartup(args[0] == "--enable-startup");
             return;
         }
-        var directory = AppDomain.CurrentDomain.BaseDirectory;
-        var agent = Path.Combine(directory, "airwand.exe");
-        if (!File.Exists(agent)) agent = Path.Combine(directory, "airwand-windows-x64.exe");
         bool first;
         using (var mutex = new Mutex(true, @"Local\AirWandBLE", out first))
         {
-            if (File.Exists(agent) && !Process.GetProcessesByName(Path.GetFileNameWithoutExtension(agent)).Any())
-                Process.Start(agent);
             if (!first) return;
-            Application.EnableVisualStyles();
-            Application.Run(new AirWandBLE());
+            Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
+            var bluetooth = new Stellune();
+            Task.Run((Func<Task>)bluetooth.Start);
+            run_receiver(Startup);
+            GC.KeepAlive(bluetooth);
         }
-    }
-
-    AirWandBLE()
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
-        tray.Icon = SystemIcons.Information;
-        tray.Text = "AirWand BLE";
-        tray.ContextMenuStrip = new ContextMenuStrip();
-        var startup = new ToolStripMenuItem("开机自启 / Start at sign-in");
-        tray.ContextMenuStrip.Items.Add(startup);
-        tray.ContextMenuStrip.Opening += (s, e) => {
-            using (var key = Registry.CurrentUser.OpenSubKey(RunKey))
-                startup.Checked = key != null && StartupCommand.Equals(key.GetValue(StartupName));
-        };
-        startup.Click += (s, e) => {
-            try { SetStartup(!startup.Checked); }
-            catch (Exception error) { tray.ShowBalloonTip(5000, "AirWand", error.Message, ToolTipIcon.Error); }
-        };
-        tray.ContextMenuStrip.Items.Add(new ToolStripSeparator());
-        tray.ContextMenuStrip.Items.Add("Stop Bluetooth", null, (s, e) => ExitThread());
-        tray.Visible = true;
-        Application.Idle += Start;
     }
 
     static void SetStartup(bool enabled)
@@ -124,9 +125,8 @@ internal sealed class AirWandBLE : ApplicationContext
         }
     }
 
-    async void Start(object sender, EventArgs args)
+    async Task Start()
     {
-        Application.Idle -= Start;
         try
         {
             var service = await Run(GattServiceProvider.CreateAsync(new Guid(ServiceId)));
@@ -151,7 +151,7 @@ internal sealed class AirWandBLE : ApplicationContext
         catch (Exception e)
         {
             Log("Startup: " + e.Message);
-            tray.ShowBalloonTip(6000, "AirWand BLE", e.Message, ToolTipIcon.Error);
+            MessageBox.Show(e.Message, "星汐 · Bluetooth", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -394,13 +394,5 @@ internal sealed class AirWandBLE : ApplicationContext
         if (pairing != null) pairing.Close();
         pairing = null;
         partial.SetLength(0);
-    }
-
-    protected override void ExitThreadCore()
-    {
-        if (provider != null) provider.StopAdvertising();
-        Reset();
-        tray.Dispose();
-        base.ExitThreadCore();
     }
 }

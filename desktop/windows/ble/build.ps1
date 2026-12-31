@@ -1,4 +1,4 @@
-param([string]$Output = "$PSScriptRoot\..\..\dist\AirWandBLE.exe")
+param([string]$Output = "$PSScriptRoot\..\..\dist\Stellune.exe")
 $ErrorActionPreference = 'Stop'
 $runtime = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $metadata = "$env:WINDIR\System32\WinMetadata"
@@ -12,5 +12,5 @@ $refs = @(
   "$metadata\Windows.Networking.winmd"
 ) | ForEach-Object { "/reference:$_" }
 [IO.Directory]::CreateDirectory((Split-Path -Parent $Output)) | Out-Null
-& "$runtime\csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 "/out:$Output" $refs "$PSScriptRoot\AirWandBLE.cs"
+& "$runtime\csc.exe" /nologo /codepage:65001 /target:winexe "/win32icon:$PSScriptRoot\..\airwand.ico" /optimize+ /platform:x64 "/out:$Output" $refs "$PSScriptRoot\AirWandBLE.cs"
 if ($LASTEXITCODE) { throw "AirWand BLE build failed" }

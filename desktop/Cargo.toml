@@ -8,6 +8,10 @@ license = "MIT"
 publish = false
 build = "build.rs"
 
+[lib]
+name = "airwand_core"
+crate-type = ["rlib", "cdylib"]
+
 [[bin]]
 name = "airwand"
 path = "src/main.rs"
