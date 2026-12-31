@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show protected;
 import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 
 import 'protocol.dart';
@@ -83,6 +84,7 @@ class BleLink {
   StreamSubscription<ConnectionStateUpdate>? _connection;
   StreamSubscription<List<int>>? _notifications;
   int _writeLength = 20;
+  int _unconfirmed = 0;
   bool _closed = false;
   Stream<Uint8List> get incoming => _incoming.stream;
   bool get closed => _closed;
@@ -140,15 +142,19 @@ class BleLink {
   Future<void> send(List<int> bytes) async {
     for (final part in bleFragments(bytes, _writeLength, pairing: pairing)) {
       if (_closed) throw StateError('Bluetooth disconnected');
-      if (pairing) {
-        await _radio.writeCharacteristicWithResponse(_characteristic,
-            value: part);
-      } else {
-        await _radio.writeCharacteristicWithoutResponse(_characteristic,
-            value: part);
-      }
+      // A write without response completes at the phone, even when iOS
+      // is still buffering it. Bound outstanding writes on the ATT bearer.
+      final confirm = pairing || _unconfirmed == 2;
+      await writeFragment(part, withResponse: confirm);
+      _unconfirmed = confirm ? 0 : _unconfirmed + 1;
     }
   }
+
+  @protected
+  Future<void> writeFragment(Uint8List part, {required bool withResponse}) =>
+      withResponse
+          ? _radio.writeCharacteristicWithResponse(_characteristic, value: part)
+          : _radio.writeCharacteristicWithoutResponse(_characteristic, value: part);
 
   Future<void> close() async {
     if (_closed) return;

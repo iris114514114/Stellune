@@ -1,11 +1,12 @@
 // Encrypted UDP control channel (PROTOCOL.md §3).
 //
 // One RawDatagramSocket per Wi-Fi connection. PONGs arrive on the same socket.
-// High-rate messages (MOVE, SCROLL, AIM) are coalesced to one packet per
+// On Wi-Fi, high-rate messages (MOVE, SCROLL, AIM) are coalesced per
 // vsync (120 Hz on 120 Hz phones): calls made inside a frame (the trackpad
 // engine already coalesces per frame) go out in a microtask of that same
 // frame; calls from outside a frame (sensor events) wait for the next frame
-// callback, with a timer fallback when no frames are being produced. The
+// callback, with a timer fallback when no frames are being produced.
+// On BLE, coalesce until both the previous write and pacing delay finish. The
 // f32 rounding remainder of every MOVE / SCROLL is carried to the next one,
 // so no motion is ever lost. Discrete messages flush pending motion first so
 // ordering is preserved. Every packet
@@ -67,6 +68,8 @@ class ControlClient extends ChangeNotifier {
   double? _aimYaw, _aimPitch;
   Timer? _flushTimer;
   bool _flushScheduled = false;
+  Object? _bleFlush;
+  int _nextBleMotionUs = 0;
   final Float32List _f32 = Float32List(1);
 
   /// Called when a PONG reports a different OS than stored.
@@ -147,6 +150,14 @@ class ControlClient extends ChangeNotifier {
   void _closeBle() {
     _retry?.cancel();
     final old = _ble;
+    if (old != null) {
+      _flushTimer?.cancel();
+      _flushTimer = null;
+      _bleFlush = null;
+      _nextBleMotionUs = 0;
+      _moveX = _moveY = _scrollX = _scrollY = 0;
+      _aimYaw = _aimPitch = null;
+    }
     _ble = null;
     _bleReady = false;
     if (old != null) {
@@ -273,18 +284,41 @@ class ControlClient extends ChangeNotifier {
   }
 
   void _scheduleFlush() {
+    if (_ble != null) {
+      if (_bleFlush != null) return;
+      final token = _bleFlush = Object();
+      // Keep accumulating in the existing per-axis fields while the previous
+      // write is in flight. Discrete input flushes synchronously and invalidates
+      // this callback, so movement cannot cross a button or session boundary.
+      _chain.then((_) {
+        if (_bleFlush != token) return;
+        final wait = _nextBleMotionUs - _clock.elapsedMicroseconds;
+        if (wait <= 0) {
+          _flushMotion();
+        } else {
+          _flushTimer = Timer(Duration(microseconds: wait), () {
+            if (_bleFlush == token) _flushMotion();
+          });
+        }
+      });
+      return;
+    }
     if (_flushScheduled) return;
     _flushScheduled = true;
     final b = _scheduler();
     if (b == null || b.schedulerPhase != SchedulerPhase.idle) {
       // Inside a frame (or no scheduler): send in this frame, coalescing
       // everything queued in the same turn.
-      scheduleMicrotask(_flushMotion);
+      scheduleMicrotask(_flushFrame);
       return;
     }
-    b.scheduleFrameCallback((_) => _flushMotion());
+    b.scheduleFrameCallback((_) => _flushFrame());
     _flushTimer?.cancel();
-    _flushTimer = Timer(_flushFallback, _flushMotion);
+    _flushTimer = Timer(_flushFallback, _flushFrame);
+  }
+
+  void _flushFrame() {
+    if (_flushScheduled) _flushMotion();
   }
 
   /// Rounds to f32 (the wire format) so the remainder can be carried.
@@ -294,6 +328,12 @@ class ControlClient extends ChangeNotifier {
   }
 
   void _flushMotion() {
+    if (_bleFlush != null) {
+      _bleFlush = null;
+      // Match the 15 ms connection interval requested by AirWandBLE.
+      // A slow acknowledgement naturally stretches this period.
+      _nextBleMotionUs = _clock.elapsedMicroseconds + 15000;
+    }
     _flushTimer?.cancel();
     _flushTimer = null;
     _flushScheduled = false;
