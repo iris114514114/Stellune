@@ -17,15 +17,18 @@ def mix(a, b, t):
     return a + (b - a) * np.clip(t, 0, 1)[..., None]
 
 
-# A tilted crescent and a single small satellite. Leave the rest dark.
-back = mix(tone('111625'), tone('05060c'), y)
-outer = np.hypot(x-.501, y-.49)-.279
-inner = np.hypot(x-.590, y-.397)-.255
-arc = np.maximum(outer, -inner)
-dot = np.hypot(x-.627, y-.358)-.055
-silver = mix(tone('edf5ff'),tone('849af7'), .82*x + .82*y - .35)
-art = mix(back, silver, .5-arc*n/1.4)
-art = mix(art, tone('bccdff'), .5-dot*n/1.4)
+# Eight rays with a small open center, alternating long and short points.
+dx, dy = x - .5, y - .5
+r = np.hypot(dx, dy)
+back = mix(tone('070711'), tone('372554'), np.exp(-19 * r * r))
+angle = np.arctan2(dy, dx)
+t = (angle + np.pi / 8) % (np.pi / 4) - np.pi / 8
+u, v = r * np.cos(t), np.abs(r * np.sin(t))
+length = .285 + .066 * np.cos(4 * (angle - t))
+width = .043 * (1 - u / length)
+shape = np.minimum(width - v, u - .035 + v * .3)
+color = mix(tone('fffaff'), tone('9e8aff'), y * 1.6 - .31)
+art = mix(back, color, .5 + shape * n)
 
 icon = Image.fromarray(np.uint8(np.clip(art,0,255)))
 icon.save(ROOT/'mobile/assets/branding/ios/Icon-1024.png')
