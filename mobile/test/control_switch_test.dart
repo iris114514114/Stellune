@@ -62,9 +62,15 @@ void main() {
       if (ping == null || ping.type != MsgType.ping) return;
       ports.add(d.port);
       if (dropFirstPort && d.port == ports.first) return;
-      final payload = ByteData(5)
+      final payload = ByteData(29)
         ..setUint32(0, ping.seq)
-        ..setUint8(4, 1);
+        ..setUint8(4, 1)
+        ..setUint32(5, 0x41575031)
+        ..setUint32(9, 2560)
+        ..setUint32(13, 1600)
+        ..setUint32(17, 2559)
+        ..setUint32(21, 1599)
+        ..setUint32(25, 144);
       final reply = await sealPacket(
           deviceId: client.deviceId,
           key: key,
@@ -97,6 +103,25 @@ void main() {
     await waitForWifi();
     expect(ble.closing, isTrue);
     expect(ports, hasLength(2));
+  });
+
+  test(
+      'a settled move gets an encrypted cursor update before the next heartbeat',
+      () async {
+    final updates = <CursorPreview>[];
+    final settledUpdate = Completer<void>();
+    client.onPreview = (id, preview, settled) {
+      expect(id, pc.id);
+      updates.add(preview);
+      if (updates.length == 2 && settled) settledUpdate.complete();
+    };
+    final first = client.latency.first;
+    await client.connect(pc);
+    await first;
+    client.move(10, 3);
+    await settledUpdate.future.timeout(const Duration(milliseconds: 850));
+    expect(updates.last.x, 2559);
+    expect(updates.last.dpi, 144);
   });
 
   test('lost Wi-Fi automatically retries with a new UDP socket', () async {

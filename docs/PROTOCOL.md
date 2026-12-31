@@ -72,7 +72,7 @@ plaintext = session u32 | seq u32 | type u8 | payload
 | `0x08` | MEDIA | `u8 id` | 1 play/pause, 2 next, 3 previous, 4 volume up, 5 volume down, 6 mute |
 | `0x09` | AIM | `f32 yaw, f32 pitch` | air-pointer, radians relative to the phone's calibrated center (the phone zeroes on "Center"). Host maps yaw ±0.35 rad → full width of the virtual desktop, pitch ±0.20 rad → full height (+pitch = up), clamps, and smooths with a 1€ filter. |
 | `0x0A` | PING | — | sent every 1 s while the control screen is open |
-| `0x0B` | PONG | `u32 echoSeq, u8 os` | **host → device**, reply to PING, sent back to the packet's source address. Encrypted with the same key; header carries the *device's* deviceId. `os`: 0 mac, 1 windows. The host's own `session`/`seq` counters are independent. |
+| `0x0B` | PONG | `u32 echoSeq, u8 os`, optional `AWP1` + five big-endian u32 values | **host → device** replies to PING using the paired key and independent host counters. OS 0 means macOS and 1 means Windows. An unpaused Windows host can append the ASCII marker and the pointer monitor's width, height, local cursor x, local cursor y (physical pixels, zero-based), and effective DPI. No screen image is sent. |
 | `0x0C` | BYE | — | device is leaving; host releases any held buttons |
 
 A host considers a device **connected** while it has received a valid packet in the last 3 s. When a device goes quiet, the host releases any held mouse buttons or keys.

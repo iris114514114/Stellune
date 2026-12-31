@@ -51,6 +51,10 @@ class ControlClient extends ChangeNotifier {
   bool _disposed = false;
 
   Timer? _pingTimer;
+  Timer? _settlePing;
+  int _lastMoveUs = -1000000;
+  int _lastPreviewUs = -1;
+  void Function(String hostId, CursorPreview preview, bool settled)? onPreview;
   int _pingTicks = 0;
   final Stopwatch _clock = Stopwatch()..start();
   final Map<int, int> _pingSentUs = <int, int>{};
@@ -106,6 +110,8 @@ class ControlClient extends ChangeNotifier {
     _session = randomU32();
     _seq = 0;
     _pingSentUs.clear();
+    _lastMoveUs = -1000000;
+    _lastPreviewUs = -1;
     _lastPongUs = null;
     _latencyMs = null;
     _setState(LinkState.connecting);
@@ -221,6 +227,8 @@ class ControlClient extends ChangeNotifier {
 
   void move(double dx, double dy) {
     if (!dx.isFinite || !dy.isFinite) return;
+    _lastMoveUs = _clock.elapsedMicroseconds;
+    _settlePing?.cancel();
     _moveX += dx;
     _moveY += dy;
     _scheduleFlush();
@@ -382,6 +390,7 @@ class ControlClient extends ChangeNotifier {
   }
 
   void _stopPinging() {
+    _settlePing?.cancel();
     _pingTimer?.cancel();
     _pingTimer = null;
   }
@@ -460,6 +469,14 @@ class ControlClient extends ChangeNotifier {
             rethrow;
           }
         }
+        // Query once after the final MOVE. Keep feedback out of the hot
+        // path, especially when the radio is sharing airtime with audio.
+        if (type == MsgType.move && session == _session && !_disposed &&
+            !_suspended && _host != null && onPreview != null) {
+          _lastMoveUs = _clock.elapsedMicroseconds;
+          _settlePing?.cancel();
+          _settlePing = Timer(const Duration(milliseconds: 100), _ping);
+        }
       } catch (e) {
         if (link != null) _lostBle(link);
         debugPrint('AirWand send failed: $e');
@@ -528,6 +545,11 @@ class ControlClient extends ChangeNotifier {
     _lastPongUs = now;
     final sent = _pingSentUs.remove(pong.echoSeq);
     if (sent != null) {
+      final preview = pong.preview;
+      if (preview != null && sent > _lastPreviewUs) {
+        _lastPreviewUs = sent;
+        onPreview?.call(host.id, preview, sent - _lastMoveUs >= 50000);
+      }
       final ms = ((now - sent) / 1000).round();
       _latencyMs = ms;
       if (!_latency.isClosed) _latency.add(ms);

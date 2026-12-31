@@ -2,10 +2,8 @@
 // live picture of the computer's screen with a spring-smoothed glide cursor,
 // plus a readout of the last action and the last packet sent.
 //
-// The host never streams its screen, so the picture is a model: every packet
-// the trackpad sends is mirrored into [RemoteModel], which integrates a
-// virtual cursor on a virtual display. The painted cursor glides toward it
-// on a SpringOffset (never jumps).
+// The background is illustrative. Predict between encrypted host samples
+// using monitor DPI and reconcile the pointer once input has settled.
 
 import 'dart:math' as math;
 
@@ -13,15 +11,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 
 import '../../net/hosts.dart';
+import '../../net/protocol.dart';
 import '../prism/prism.dart';
 
 /// Mirror of what the trackpad sends, in virtual host pixels.
 class RemoteModel extends ChangeNotifier {
-  final Map<String, Offset> _cursors = <String, Offset>{};
   String _hostId = '';
-  Size display = const Size(1440, 900);
+  // Unconfirmed geometry is used for drawing only, never labelled as real.
+  Size display = const Size(1600, 1000);
+  double _scale = 1;
+  String? resolution;
 
-  Offset cursor = const Offset(820, 430);
+  Offset cursor = const Offset(800, 500);
   double scroll = 0;
   static const double scrollRange = 1600;
 
@@ -44,12 +45,25 @@ class RemoteModel extends ChangeNotifier {
 
   void setHost(PairedHost host) {
     if (host.id == _hostId) return;
-    if (_hostId.isNotEmpty) _cursors[_hostId] = cursor;
     _hostId = host.id;
-    display = host.isMac ? const Size(1440, 900) : const Size(1920, 1080);
-    cursor = _cursors[host.id] ??
-        Offset(display.width * 0.57, display.height * 0.48);
+    resolution = null;
+    _scale = 1;
+    display = const Size(1600, 1000);
+    cursor = display.center(Offset.zero);
     selecting = false;
+    notifyListeners();
+  }
+
+  void syncPreview(String id, CursorPreview snapshot, bool settled) {
+    if (id != _hostId) return;
+    final size = Size(snapshot.width.toDouble(), snapshot.height.toDouble());
+    // Never pull the preview backwards to an old sample during a swipe.
+    if (settled || resolution == null || display != size) {
+      cursor = Offset(snapshot.x.toDouble(), snapshot.y.toDouble());
+    }
+    display = size;
+    _scale = snapshot.dpi / 96;
+    resolution = '${snapshot.width}×${snapshot.height}';
     notifyListeners();
   }
 
@@ -73,8 +87,8 @@ class RemoteModel extends ChangeNotifier {
 
   void move(double dx, double dy) {
     cursor = Offset(
-      (cursor.dx + dx).clamp(0, display.width - 1).toDouble(),
-      (cursor.dy + dy).clamp(0, display.height - 1).toDouble(),
+      (cursor.dx + dx * _scale).clamp(0, display.width - 1).toDouble(),
+      (cursor.dy + dy * _scale).clamp(0, display.height - 1).toDouble(),
     );
     _packet('MOVE', '0x01 · dx ${_sgn(dx)}  dy ${_sgn(dy)}');
     notifyListeners();
@@ -152,7 +166,6 @@ class RemotePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final res = host.isMac ? '1440×900' : '1920×1080';
     return PrismGlass(
       radius: 22,
       padding: const EdgeInsets.all(9),
@@ -196,7 +209,7 @@ class RemotePreview extends StatelessWidget {
                         children: <Widget>[
                           Expanded(
                             child: Text(
-                              '${host.isMac ? 'MACOS' : 'WINDOWS'} · $res',
+                              model.resolution ?? (host.isMac ? 'MACOS' : 'WINDOWS'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: PT.mono(9).copyWith(color: P.text2),
@@ -592,8 +605,9 @@ class _MiniPainter extends CustomPainter {
     final spec = s.widget.spectrum;
     final isMac = s.widget.isMac;
     final w = size.width, h = size.height;
-    if (w <= 0 || h <= 0) return;
-    final sx = w / m.display.width, sy = h / m.display.height;
+    if (w < 2 || h < 2) return;
+    final sx = (w - 1) / (m.display.width - 1);
+    final sy = (h - 1) / (m.display.height - 1);
 
     canvas.save();
     canvas.clipRect(Offset.zero & size);
@@ -743,8 +757,9 @@ class _MiniPainter extends CustomPainter {
     final cur = Offset(s._cursor.value.dx * sx, s._cursor.value.dy * sy);
     final k = s._press.value.clamp(0.6, 1.3);
     canvas.save();
-    canvas.translate(cur.dx, cur.dy);
-    canvas.scale(k, k);
+    // Keep the arrow inside the thumbnail at the right/bottom edges.
+    canvas.translate(cur.dx.clamp(1.0, w - 1).toDouble(), cur.dy.clamp(1.0, h - 1).toDouble());
+    canvas.scale(cur.dx > w - 10 ? -k : k, cur.dy > h - 14 ? -k : k);
     final arrow = Path()
       ..moveTo(0, 0)
       ..lineTo(0, 9.5)

@@ -321,16 +321,32 @@ class OpenedPacket {
   final Uint8List payload;
 }
 
-/// PONG payload: `u32 echoSeq | u8 os`.
+/// Optional AWP1 extension: physical monitor pixels and effective DPI.
+class CursorPreview {
+  const CursorPreview(this.width, this.height, this.x, this.y, this.dpi);
+  final int width, height, x, y, dpi;
+
+  static CursorPreview? parse(ByteData d) {
+    if (d.lengthInBytes < 29 || d.getUint32(5) != 0x41575031) return null;
+    final w = d.getUint32(9), h = d.getUint32(13);
+    final x = d.getUint32(17), y = d.getUint32(21), dpi = d.getUint32(25);
+    if (w < 2 || h < 2 || x >= w || y >= h || dpi < 48 || dpi > 960) {
+      return null;
+    }
+    return CursorPreview(w, h, x, y, dpi);
+  }
+}
+
 class Pong {
-  const Pong(this.echoSeq, this.os);
+  const Pong(this.echoSeq, this.os, [this.preview]);
   final int echoSeq;
   final HostOs os;
+  final CursorPreview? preview;
 
   static Pong? parse(Uint8List payload) {
     if (payload.length < 5) return null;
     final d = ByteData.sublistView(payload);
-    return Pong(d.getUint32(0, Endian.big), HostOs.parse(d.getUint8(4)));
+    return Pong(d.getUint32(0), HostOs.parse(d.getUint8(4)), CursorPreview.parse(d));
   }
 }
 

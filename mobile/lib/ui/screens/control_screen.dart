@@ -71,6 +71,7 @@ class _ControlScreenState extends State<ControlScreen>
     WidgetsBinding.instance.addObserver(this);
     _s.hosts.addListener(_onHosts);
     _s.control.addListener(_onControl);
+    _s.control.onPreview = _remote.syncPreview;
     _background.addListener(_onDiscovered);
     _background.start();
     final h = _s.hosts.active;
@@ -87,6 +88,7 @@ class _ControlScreenState extends State<ControlScreen>
     WidgetsBinding.instance.removeObserver(this);
     _s.hosts.removeListener(_onHosts);
     _s.control.removeListener(_onControl);
+    _s.control.onPreview = null;
     _background.removeListener(_onDiscovered);
     _background.dispose();
     _s.control.disconnect();
