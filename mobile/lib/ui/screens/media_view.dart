@@ -190,8 +190,10 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
                         width: 4,
                         child: Stack(fit: StackFit.expand, children: <Widget>[
                           const ColoredBox(color: P.glassStrong),
-                          CustomPaint(
-                            painter: _PlayGlowPainter(spectrum, _breath),
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _PlayGlowPainter(spectrum, _breath),
+                            ),
                           ),
                           Center(
                             child: AnimatedBuilder(
@@ -387,10 +389,9 @@ class _Art extends StatelessWidget {
       borderRadius: BorderRadius.circular(16),
       child: SizedBox.square(
         dimension: 66,
-        child: AnimatedBuilder(
-          animation: breath,
-          builder: (context, _) => CustomPaint(
-            painter: _ArtPainter(spectrum, breath.value),
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _ArtPainter(spectrum, breath),
           ),
         ),
       ),
@@ -399,9 +400,9 @@ class _Art extends StatelessWidget {
 }
 
 class _ArtPainter extends CustomPainter {
-  _ArtPainter(this.s, this.t);
+  _ArtPainter(this.s, this.breath) : super(repaint: breath);
   final List<Color> s;
-  final double t;
+  final Animation<double> breath;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -415,7 +416,7 @@ class _ArtPainter extends CustomPainter {
           colors: <Color>[s[1], s[0]],
         ).createShader(r),
     );
-    final a = t * 2 * math.pi;
+    final a = breath.value * 2 * math.pi;
     final w = size.width;
     paintBlob(canvas, Offset(w * (0.3 + 0.08 * math.sin(a)), w * (0.3 + 0.06 * math.cos(a))),
         w * 0.6, s[3 % s.length], 0.95);
@@ -424,7 +425,7 @@ class _ArtPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_ArtPainter old) => old.t != t || old.s != s;
+  bool shouldRepaint(_ArtPainter old) => old.breath != breath || old.s != s;
 }
 
 class _PlayGlowPainter extends CustomPainter {
