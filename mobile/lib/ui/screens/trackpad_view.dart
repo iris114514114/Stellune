@@ -389,6 +389,7 @@ class _TrackpadViewState extends State<TrackpadView>
             count: widget.hostCount,
             spectrum: spec,
             onStep: widget.onSwitchHost,
+            deviceId: _s.control.deviceId,
           ),
           const SizedBox(height: 10),
           Expanded(child: _pad()),

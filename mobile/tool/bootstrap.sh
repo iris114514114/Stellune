@@ -57,7 +57,14 @@ if os.path.isfile(delegate):
             r'\g<0>\n\1TrackpadHaptics.install(\2)', swift, count=1)
         if count != 1:
             raise SystemExit('Cannot locate Flutter plugin registry in AppDelegate.swift')
+    if 'DesktopVideoFactory.install(' not in swift:
+        swift, count = re.subn(
+            r'(?m)^([ \t]*)TrackpadHaptics\.install\(([\w.]+)\)',
+            r'\g<0>\n\1DesktopVideoFactory.install(\2)', swift, count=1)
+        if count != 1:
+            raise SystemExit('Cannot locate Flutter plugin registry for desktop video')
     swift += '\n\n' + header + '\n' + read(os.path.join(root, 'tool', 'TrackpadHaptics.swift'))
+    swift += '\n\n' + read(os.path.join(root, 'tool', 'DesktopVideo.swift'))
     if swift != original:
         write(delegate, swift)
         changed.append('iOS trackpad haptics')

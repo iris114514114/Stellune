@@ -1,0 +1,161 @@
+import AVFoundation
+
+private final class DesktopVideoFactory: NSObject, FlutterPlatformViewFactory {
+    private let messenger: FlutterBinaryMessenger
+
+    static func install(_ registry: FlutterPluginRegistry) {
+        let registrar: FlutterPluginRegistrar? = registry.registrar(forPlugin: "StelluneDesktopVideo")
+        guard let registrar = registrar else { return }
+        registrar.register(DesktopVideoFactory(registrar.messenger()), withId: "app.airwand/desktop-video")
+    }
+
+    init(_ messenger: FlutterBinaryMessenger) {
+        self.messenger = messenger
+    }
+
+    func create(withFrame frame: CGRect, viewIdentifier id: Int64, arguments args: Any?) -> FlutterPlatformView {
+        return DesktopVideoPlayer(frame: frame, id: id, messenger: messenger)
+    }
+}
+
+private final class DesktopVideoSurface: UIView {
+    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+    var display: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
+}
+
+private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
+    private let surface: DesktopVideoSurface
+    private let channel: FlutterMethodChannel
+    private var sps: [UInt8] = []
+    private var pps: [UInt8] = []
+    private var format: CMVideoFormatDescription?
+    private var waitingForKeyframe = true
+    private var timestamp: Int64 = 0
+
+    init(frame: CGRect, id: Int64, messenger: FlutterBinaryMessenger) {
+        surface = DesktopVideoSurface(frame: frame)
+        channel = FlutterMethodChannel(name: "app.airwand/desktop-video/\(id)", binaryMessenger: messenger)
+        super.init()
+        surface.isUserInteractionEnabled = false
+        surface.backgroundColor = .black
+        surface.display.videoGravity = .resizeAspect
+        channel.setMethodCallHandler { [weak self] call, result in
+            guard call.method == "frame", let frame = call.arguments as? FlutterStandardTypedData else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            result(self?.enqueue(frame.data) ?? false)
+        }
+    }
+
+    deinit {
+        channel.setMethodCallHandler(nil)
+    }
+
+    func view() -> UIView { surface }
+
+    private func enqueue(_ accessUnit: Data) -> Bool {
+        if surface.display.status == .failed || !surface.display.isReadyForMoreMediaData {
+            surface.display.flush()
+            waitingForKeyframe = true
+        }
+        let bytes = [UInt8](accessUnit)
+        var payload = Data()
+        var picture = false
+        var idr = false
+        for nalu in annexBNalus(bytes) {
+            let type = bytes[nalu.lowerBound] & 31
+            switch type {
+            case 7:
+                let next = Array(bytes[nalu])
+                if sps != next { sps = next; format = nil; waitingForKeyframe = true }
+            case 8:
+                let next = Array(bytes[nalu])
+                if pps != next { pps = next; format = nil; waitingForKeyframe = true }
+            case 1...5:
+                picture = true
+                idr = idr || type == 5
+                var length = UInt32(nalu.count).bigEndian
+                withUnsafeBytes(of: &length) { payload.append(contentsOf: $0) }
+                payload.append(contentsOf: bytes[nalu])
+            default:
+                break
+            }
+        }
+        guard picture, !waitingForKeyframe || idr else { return false }
+        if format == nil { format = makeFormat() }
+        guard let format = format else { return false }
+
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: payload.count,
+            blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+            dataLength: payload.count, flags: 0, blockBufferOut: &block
+        ) == noErr, let block = block else { return false }
+        let copied = payload.withUnsafeBytes { buffer -> OSStatus in
+            guard let base = buffer.baseAddress else { return -1 }
+            return CMBlockBufferReplaceDataBytes(with: base, blockBuffer: block,
+                                                 offsetIntoDestination: 0, dataLength: buffer.count)
+        }
+        guard copied == noErr else { return false }
+        var timing = CMSampleTimingInfo(
+            duration: CMTime(value: 1, timescale: 15),
+            presentationTimeStamp: CMTime(value: timestamp, timescale: 15),
+            decodeTimeStamp: .invalid
+        )
+        timestamp += 1
+        var size = payload.count
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateReady(
+            allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
+            sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+            sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample
+        ) == noErr, let sample = sample else { return false }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
+            let entry = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(entry,
+                Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        }
+        surface.display.enqueue(sample)
+        waitingForKeyframe = false
+        return true
+    }
+
+    private func makeFormat() -> CMVideoFormatDescription? {
+        guard !sps.isEmpty, !pps.isEmpty else { return nil }
+        var description: CMVideoFormatDescription?
+        let status = sps.withUnsafeBufferPointer { spsBytes in
+            pps.withUnsafeBufferPointer { ppsBytes in
+                CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                    allocator: kCFAllocatorDefault, parameterSetCount: 2,
+                    parameterSetPointers: [spsBytes.baseAddress!, ppsBytes.baseAddress!],
+                    parameterSetSizes: [spsBytes.count, ppsBytes.count], nalUnitHeaderLength: 4,
+                    formatDescriptionOut: &description
+                )
+            }
+        }
+        return status == noErr ? description : nil
+    }
+
+    private func annexBNalus(_ bytes: [UInt8]) -> [Range<Int>] {
+        var result: [Range<Int>] = []
+        var start: Int?
+        var zeros = 0
+        for (index, byte) in bytes.enumerated() {
+            if byte == 0 {
+                zeros += 1
+                continue
+            }
+            if byte == 1 && zeros >= 2 {
+                let end = index - zeros
+                if let start = start, start < end { result.append(start..<end) }
+                start = index + 1
+            }
+            zeros = 0
+        }
+        let end = bytes.count - zeros
+        if let start = start, start < end { result.append(start..<end) }
+        return result
+    }
+}

@@ -139,7 +139,7 @@ fn handle(mut stream: TcpStream, app: &App) -> Result<()> {
     }
     let frame: serde_json::Value = serde_json::from_str(line.trim()).context("parsing hello")?;
     #[cfg(windows)]
-    if frame["t"] == "stellune-remote" {
+    if frame["t"] == "stellune-remote" || frame["t"] == "stellune-preview" {
         return crate::remote::handle(frame, &mut stream, app);
     }
     let hello: DeviceHello = serde_json::from_value(frame).context("parsing hello")?;

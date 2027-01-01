@@ -76,7 +76,8 @@ fn send(stream: &mut TcpStream, value: &Value) -> Result<()> {
 
 pub(crate) fn handle(first: Value, stream: &mut TcpStream, app: &App) -> Result<()> {
     let source = stream.peer_addr()?.ip();
-    if !is_tailscale(source) {
+    let preview = first["t"] == "stellune-preview";
+    if !preview && !is_tailscale(source) {
         bail!("remote signaling requires a Tailscale address");
     }
     let permit = PEERS.try_acquire().context("too many remote connections")?;
@@ -99,6 +100,13 @@ pub(crate) fn handle(first: Value, stream: &mut TcpStream, app: &App) -> Result<
         .verify_slice(&STANDARD.decode(request.mac)?)
         .map_err(|_| anyhow!("remote request authentication failed"))?;
     let request: Value = serde_json::from_str(&request.body)?;
+    if preview {
+        if request["kind"] != "preview" {
+            bail!("unsupported preview request");
+        }
+        drop(permit);
+        return crate::screen_video::stream(stream, app, id, &key, client, server);
+    }
 
     let mut peer = None;
     let response = match request["kind"].as_str() {

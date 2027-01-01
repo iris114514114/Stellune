@@ -21,6 +21,8 @@ mod pairing;
 mod protocol;
 #[cfg(windows)]
 mod remote;
+#[cfg(windows)]
+mod screen_video;
 mod smoother;
 mod tray;
 

@@ -5,11 +5,13 @@
 // The background is illustrative. Live hosts supply actual pointer positions.
 
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 
 import '../../net/hosts.dart';
+import 'desktop_video.dart';
 import '../../net/protocol.dart';
 import '../prism/prism.dart';
 
@@ -164,6 +166,7 @@ class RemotePreview extends StatelessWidget {
     required this.count,
     required this.spectrum,
     required this.onStep,
+    this.deviceId,
   });
 
   final RemoteModel model;
@@ -172,6 +175,7 @@ class RemotePreview extends StatelessWidget {
   final int count;
   final List<Color> spectrum;
   final ValueChanged<int> onStep;
+  final Uint8List? deviceId;
 
   static String _two(int v) => v.toString().padLeft(2, '0');
 
@@ -200,14 +204,7 @@ class RemotePreview extends StatelessWidget {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(11),
-                  child: ColoredBox(
-                    color: Colors.black,
-                    child: _MiniScreen(
-                      model: model,
-                      isMac: host.isMac,
-                      spectrum: spectrum,
-                    ),
-                  ),
+                  child: ColoredBox(color: Colors.black, child: _picture()),
                 ),
               ),
             ),
@@ -272,6 +269,14 @@ class RemotePreview extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Widget _picture() {
+    final placeholder = _MiniScreen(model: model, isMac: host.isMac, spectrum: spectrum);
+    final id = deviceId;
+    return id == null
+        ? placeholder
+        : DesktopVideo(host: host, deviceId: id, placeholder: placeholder);
   }
 }
 
