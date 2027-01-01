@@ -56,6 +56,14 @@ class PadHaptics {
         [0, 0.57, 0.6]
       ], subtle: true);
 
+  void openDesktopPreview() => _fire([
+        [0, 0.82, 0.64],
+      ]);
+
+  void rotateDesktopPreview() => _fire([
+        [0, 0.58, 0.82],
+      ], subtle: true);
+
   void feedback(TrackpadFeedback kind) {
     if (!settings.haptics || kind == TrackpadFeedback.switchHost) return;
     if (kind == TrackpadFeedback.scrollStart) {

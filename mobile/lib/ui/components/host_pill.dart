@@ -44,9 +44,7 @@ class HostPill extends StatelessWidget {
     if (state != LinkState.connected || ms == null) {
       return state == LinkState.lost ? P.bad : P.warn;
     }
-    if (ms < 15) return P.ok;
-    if (ms < 40) return P.warn;
-    return P.bad;
+    return P.latencyColor(ms);
   }
 
   String get _latencyText {

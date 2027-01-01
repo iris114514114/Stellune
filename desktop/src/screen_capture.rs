@@ -14,6 +14,7 @@ pub(crate) struct Screen {
     source_width: usize,
     source_height: usize,
     rotation: DXGI_MODE_ROTATION,
+    pointer: Option<POINT>,
     ready: bool,
     pub width: usize,
     pub height: usize,
@@ -87,6 +88,7 @@ impl Screen {
             source_width: width as usize,
             source_height: height as usize,
             rotation: desc.Rotation,
+            pointer: None,
             ready: false,
             width: ((f64::from(display_width) * scale) as usize & !1).max(16),
             height: ((f64::from(display_height) * scale) as usize & !1).max(16),
@@ -104,6 +106,9 @@ impl Screen {
                 Ok(()) => {}
                 Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(self.ready),
                 Err(error) => return Err(error.into()),
+            }
+            if info.LastMouseUpdateTime != 0 {
+                self.pointer = info.PointerPosition.Visible.as_bool().then_some(info.PointerPosition.Position);
             }
             let changed = !self.ready || info.LastPresentTime != 0;
             let copy = if changed {
@@ -127,6 +132,22 @@ impl Screen {
             }
             Ok(self.ready)
         }
+    }
+
+    pub fn with_pointer<'a>(&self, desktop: &'a [u8], scratch: &'a mut [u8]) -> &'a [u8] {
+        let Some(pointer) = self.pointer else { return desktop };
+        let rotated = matches!(self.rotation, DXGI_MODE_ROTATION_ROTATE90 | DXGI_MODE_ROTATION_ROTATE270);
+        let (display_width, display_height) = if rotated {
+            (self.source_height, self.source_width)
+        } else {
+            (self.source_width, self.source_height)
+        };
+        let x = pointer.x as isize * self.width as isize / display_width as isize;
+        let y = pointer.y as isize * self.height as isize / display_height as isize;
+        if x >= self.width as isize || y >= self.height as isize { return desktop; }
+        scratch.copy_from_slice(desktop);
+        draw_pointer(scratch, self.width, self.height, x, y);
+        scratch
     }
 
     fn convert(&self, bgra: &[u8], stride: usize, output: &mut [u8]) {
@@ -159,5 +180,46 @@ impl Screen {
                 }
             }
         }
+    }
+}
+
+fn draw_pointer(frame: &mut [u8], width: usize, height: usize, x: isize, y: isize) {
+    // A high-contrast arrow keeps the pointer visible in the thumbnail too.
+    const ARROW: [&[u8]; 12] = [
+        b"B", b"BB", b"BWB", b"BWWB", b"BWWWB", b"BWWWWB",
+        b"BWWWWWB", b"BWWBBBBB", b"BWBWB", b"BB BWB", b"B  BWB", b"    B",
+    ];
+    let scale = if width >= 1000 { 2 } else { 1 };
+    let (luma, chroma) = frame.split_at_mut(width * height);
+    for (row, line) in ARROW.iter().enumerate() {
+        for (column, &pixel) in line.iter().enumerate() {
+            let level = match pixel { b'B' => 16, b'W' => 235, _ => continue };
+            for dy in 0..scale {
+                for dx in 0..scale {
+                    let px = x + (column * scale + dx) as isize;
+                    let py = y + (row * scale + dy) as isize;
+                    if px < 0 || py < 0 || px as usize >= width || py as usize >= height { continue; }
+                    let (px, py) = (px as usize, py as usize);
+                    luma[py * width + px] = level;
+                    let uv = (py / 2) * width + (px & !1);
+                    chroma[uv..uv + 2].fill(128);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pointer_has_contrast_and_clips_at_display_edges() {
+        let mut pixels = vec![90; 16 * 16 * 3 / 2];
+        draw_pointer(&mut pixels, 16, 16, 14, 13);
+        assert_eq!(pixels[13 * 16 + 14], 16);
+        assert_eq!(pixels[15 * 16 + 15], 235);
+        assert_eq!(pixels[13 * 16 + 13], 90);
+        assert_eq!(&pixels[256 + 6 * 16 + 14..256 + 6 * 16 + 16], &[128, 128]);
     }
 }

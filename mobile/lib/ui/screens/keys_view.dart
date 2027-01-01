@@ -29,12 +29,14 @@ class KeysView extends StatefulWidget {
     this.hostName,
     this.topInset = 0,
     this.bottomInset = 0,
+    this.autofocus = false,
   });
 
   final HostOs? os;
   final String? hostName;
   final double topInset;
   final double bottomInset;
+  final bool autofocus;
 
   @override
   State<KeysView> createState() => _KeysViewState();
@@ -267,6 +269,7 @@ class _KeysViewState extends State<KeysView> {
                 child: Focus(
                   onFocusChange: (_) => setState(() {}),
                   child: TextField(
+                    autofocus: widget.autofocus,
                     controller: _field,
                     focusNode: _focus,
                     onChanged: _onChanged,

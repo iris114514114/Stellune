@@ -188,9 +188,17 @@ class RemotePreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (expanded) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: ColoredBox(color: Colors.black, child: _picture()),
+      final radius = BorderRadius.circular(21);
+      return DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(color: P.hair2),
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: ColoredBox(color: Colors.black, child: _picture()),
+        ),
       );
     }
     return PrismGlass(

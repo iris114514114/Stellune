@@ -19,8 +19,28 @@ private final class DesktopVideoFactory: NSObject, FlutterPlatformViewFactory {
 }
 
 private final class DesktopVideoSurface: UIView {
-    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
-    var display: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
+    let display = AVSampleBufferDisplayLayer()
+    var videoSize = CGSize.zero {
+        didSet { if oldValue != videoSize { setNeedsLayout() } }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        display.masksToBounds = true
+        display.cornerCurve = .continuous
+        layer.addSublayer(display)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        display.frame = videoSize == .zero ? bounds : AVMakeRect(aspectRatio: videoSize, insideRect: bounds)
+        display.cornerRadius = min(18, display.bounds.height * 0.13)
+        CATransaction.commit()
+    }
 }
 
 private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
@@ -85,6 +105,9 @@ private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
         guard picture, !waitingForKeyframe || idr else { return false }
         if format == nil { format = makeFormat() }
         guard let format = format else { return false }
+        surface.videoSize = CMVideoFormatDescriptionGetPresentationDimensions(
+            format, usePixelAspectRatio: true, useCleanAperture: true
+        )
 
         var block: CMBlockBuffer?
         guard CMBlockBufferCreateWithMemoryBlock(
