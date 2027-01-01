@@ -36,6 +36,11 @@ unless extension
   embed.dst_subfolder_spec = '13'
   build_file = embed.add_file_reference(extension.product_reference)
   build_file.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy', 'CodeSignOnCopy'] }
+  thin = runner.build_phases.find { |phase| phase.display_name == 'Thin Binary' }
+  if thin
+    runner.build_phases.delete(embed)
+    runner.build_phases.insert(runner.build_phases.index(thin), embed)
+  end
 end
 
 version = File.read(File.join(root, 'pubspec.yaml'))[/^version:\s*(\S+)/, 1]
@@ -52,6 +57,7 @@ extension.build_configurations.each do |config|
     'IPHONEOS_DEPLOYMENT_TARGET' => '16.2',
     'MARKETING_VERSION' => marketing,
     'PRODUCT_BUNDLE_IDENTIFIER' => "#{bundle_id}.connection",
+    'PRODUCT_NAME' => name,
     'SKIP_INSTALL' => 'YES',
     'SWIFT_VERSION' => '5.0',
     'TARGETED_DEVICE_FAMILY' => '1,2'
