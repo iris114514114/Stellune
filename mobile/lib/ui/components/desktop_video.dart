@@ -17,6 +17,7 @@ class DesktopVideo extends StatefulWidget {
     required this.placeholder,
     this.expanded = false,
     this.onExpand,
+    this.onAspectRatio,
   });
 
   final PairedHost host;
@@ -24,6 +25,7 @@ class DesktopVideo extends StatefulWidget {
   final Widget placeholder;
   final bool expanded;
   final VoidCallback? onExpand;
+  final ValueChanged<double>? onAspectRatio;
 
   @override
   State<DesktopVideo> createState() => _DesktopVideoState();
@@ -112,7 +114,13 @@ class _DesktopVideoState extends State<DesktopVideo>
             (constraints.maxHeight * pixelRatio).floor().clamp(64, 1920),
           )
         : null;
-    if (_video != null && _video!.size == size) {
+    final playingSize = _video?.size;
+    // The encoder rounds each dimension to an even number. A layout adjustment
+    // from the decoded aspect ratio should not reopen the stream by itself.
+    final similarSize = size != null && playingSize != null &&
+        (size.$1 - playingSize.$1).abs() <= 4 &&
+        (size.$2 - playingSize.$2).abs() <= 4;
+    if (_video != null && (playingSize == size || similarSize)) {
       _resizeTimer?.cancel();
       _resizeTimer = null;
       return;
@@ -157,11 +165,16 @@ class _DesktopVideoState extends State<DesktopVideo>
       if (video != _video) return;
       await video.play((frame) async {
         final ready = await player
-            .invokeMethod<bool>('frame', frame)
+            .invokeMethod<Object>('frame', frame)
             .timeout(const Duration(seconds: 3));
-        if (ready == true) {
+        if (ready == true || ready is double) {
           receivedFrame = true;
-          if (mounted && video == _video && !_showing) setState(() => _showing = true);
+          if (mounted && video == _video) {
+            if (ready is double && ready.isFinite && ready > 0) {
+              widget.onAspectRatio?.call(ready);
+            }
+            if (!_showing) setState(() => _showing = true);
+          }
         }
         if (!receivedFrame && video == _video && startup.elapsed.inSeconds >= 5) {
           throw TimeoutException('Waiting for a decodable video frame');

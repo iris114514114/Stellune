@@ -47,9 +47,7 @@ class _ControlScreenState extends State<ControlScreen>
   /// Trackpad stage shove on host switch (prototype tpX: 0.5 / 0.7).
   final SpringValue _shove = SpringValue(0, response: 0.5, damping: 0.7);
 
-  /// Mode view entrance (prototype: 0.46 / 0.86, 26 px slide, 0.985 scale).
-  final SpringValue _enter = SpringValue(1, response: 0.46, damping: 0.86);
-  int _enterDir = 1;
+  int _enterDir = 0;
 
   int _mode = 0;
   bool _desktopExpanded = false;
@@ -248,13 +246,6 @@ class _ControlScreenState extends State<ControlScreen>
       _enterDir = i > _mode ? 1 : -1;
       _mode = i;
     });
-    if (_reduce) {
-      _enter.snap(1);
-    } else {
-      _enter.snap(0);
-      _enter.target = 1;
-      _wake();
-    }
   }
 
   // -------------------------------------------------------------- frames
@@ -272,9 +263,8 @@ class _ControlScreenState extends State<ControlScreen>
         : ((elapsed - _last).inMicroseconds / 1e6).clamp(0.0, 0.05);
     _last = elapsed;
     _shove.step(dt);
-    _enter.step(dt);
     setState(() {});
-    if (_shove.settled && _enter.settled) _ticker.stop();
+    if (_shove.settled) _ticker.stop();
   }
 
   // ----------------------------------------------------------- navigation
@@ -404,13 +394,16 @@ class _ControlScreenState extends State<ControlScreen>
   }
 
   Widget _entering(Widget child) {
-    final q = _enter.value;
-    if ((q - 1).abs() < 0.001) return child;
-    return Opacity(
-      opacity: (q * 1.3).clamp(0.0, 1.0),
-      child: Transform.translate(
-        offset: Offset(_enterDir * 26 * (1 - q), 0),
-        child: Transform.scale(scale: 0.985 + 0.015 * q, child: child),
+    final start = _reduce ? 0.0 : _enterDir * 18.0;
+    return TweenAnimationBuilder<double>(
+      key: ValueKey<int>(_mode),
+      tween: Tween<double>(begin: start, end: 0),
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      child: RepaintBoundary(child: child),
+      builder: (_, offset, page) => Transform.translate(
+        offset: Offset(offset, 0),
+        child: page,
       ),
     );
   }
@@ -453,10 +446,7 @@ class _ControlScreenState extends State<ControlScreen>
                       Expanded(
                         child: host == null
                             ? _empty()
-                            : _entering(KeyedSubtree(
-                                key: ValueKey<String>('mode-$_mode'),
-                                child: _view(host),
-                              )),
+                            : _entering(_view(host)),
                       ),
                       AnimatedSize(
                         alignment: Alignment.topCenter,

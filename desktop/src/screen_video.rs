@@ -2,6 +2,7 @@
 use std::io::Write;
 use std::mem::ManuallyDrop;
 use std::net::TcpStream;
+use std::os::windows::io::AsRawSocket;
 use std::ptr::null_mut;
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ use sha2::Sha256;
 use tokio::sync::Semaphore;
 use windows::core::{GUID, Interface, VARIANT};
 use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::Networking::WinSock::{WSAIoctl, SIO_TCP_INFO, SOCKET, TCP_INFO_v0};
 use windows::Win32::System::Com::*;
 
 use crate::{app::App, protocol::{DeviceId, SessionKey}, screen_capture::Screen};
@@ -66,23 +68,25 @@ pub(crate) fn stream(
     let encoder = Encoder::new(capture.width as u32, capture.height as u32, profile.fps)?;
     let mut pixels = vec![0; capture.width * capture.height * 3 / 2];
     let mut with_pointer = vec![0; pixels.len()];
-    let interval = Duration::from_nanos(1_000_000_000 / u64::from(profile.fps));
+    let mut pacing = PreviewPacing::new(profile.fps);
+    let mut blocked = Duration::ZERO;
     let mut frame = 0u64;
     let mut sequence = 0u64;
     let mut first_frame_deadline = Some(Instant::now() + Duration::from_secs(2));
     loop {
         let start = Instant::now();
+        let interval = pacing.interval();
         if !app.lookup(&device).is_some_and(|(key, _)| &key == pairing_key) {
             break;
         }
-        if !capture.read_nv12(&mut pixels)? {
+        if !capture.read_nv12(&mut pixels, &mut with_pointer)? {
             ensure!(first_frame_deadline.is_some_and(|deadline| start < deadline), "desktop frame unavailable");
             std::thread::sleep(interval.saturating_sub(start.elapsed()));
             continue;
         }
         first_frame_deadline = None;
-        encoder.push(capture.with_pointer(&pixels, &mut with_pointer), frame)?;
-        frame += 1;
+        encoder.push(capture.with_pointer(&pixels, &with_pointer), frame)?;
+        frame += 1 << pacing.level;
         while let Some(access_unit) = encoder.next()? {
             let mut nonce = [0; 12];
             nonce[4..].copy_from_slice(&sequence.to_be_bytes());
@@ -90,14 +94,95 @@ pub(crate) fn stream(
             let payload = cipher.encrypt((&nonce).into(), access_unit.as_slice())
                 .ok().context("encrypting preview frame")?;
             ensure!(payload.len() <= MAX_FRAME, "preview frame too large");
+            let write = Instant::now();
             if socket.write_all(&(payload.len() as u32).to_be_bytes()).is_err()
                 || socket.write_all(&payload).is_err() {
                 return Ok(());
+            }
+            blocked += write.elapsed();
+        }
+        if start.duration_since(pacing.sampled) >= Duration::from_millis(500) {
+            let congested = blocked >= Duration::from_millis(80)
+                || tcp_has_queue_delay(socket);
+            blocked = Duration::ZERO;
+            if pacing.sample(start, congested) {
+                let bitrate = (encoder.bitrate >> pacing.level).max(240_000);
+                let updated = encoder.set_bitrate(bitrate);
+                log::info!("Preview pacing: {} fps, encoder bitrate change to {} bps accepted: {updated}",
+                    pacing.fps(), bitrate);
             }
         }
         std::thread::sleep(interval.saturating_sub(start.elapsed()));
     }
     Ok(())
+}
+
+fn tcp_has_queue_delay(socket: &TcpStream) -> bool {
+    let version = 0u32;
+    let mut info = TCP_INFO_v0::default();
+    let mut bytes = 0;
+    let size = std::mem::size_of::<TCP_INFO_v0>() as u32;
+    let status = unsafe {
+        WSAIoctl(
+            SOCKET(socket.as_raw_socket() as usize), SIO_TCP_INFO,
+            Some((&version as *const u32).cast()), 4,
+            Some((&mut info as *mut TCP_INFO_v0).cast()), size, &mut bytes,
+            None, None,
+        )
+    };
+    status == 0 && bytes == size
+        && info.MinRttUs != 0
+        && info.RttUs.saturating_sub(info.MinRttUs) >= 40_000
+        && info.BytesInFlight >= info.Mss.saturating_mul(4)
+}
+
+struct PreviewPacing {
+    max_fps: u32,
+    level: u32,
+    sampled: Instant,
+    congested_samples: u8,
+    clear_samples: u8,
+}
+
+impl PreviewPacing {
+    fn new(max_fps: u32) -> Self {
+        Self {
+            max_fps, level: 0, sampled: Instant::now(),
+            congested_samples: 0, clear_samples: 0,
+        }
+    }
+
+    fn fps(&self) -> u32 {
+        self.max_fps >> self.level
+    }
+
+    fn interval(&self) -> Duration {
+        Duration::from_nanos(1_000_000_000 / u64::from(self.fps()))
+    }
+
+    fn sample(&mut self, now: Instant, congested: bool) -> bool {
+        self.sampled = now;
+        let previous = self.level;
+        if congested {
+            self.clear_samples = 0;
+            self.congested_samples += 1;
+            if self.congested_samples == 2 {
+                let minimum_fps = 15.min(self.max_fps / 2);
+                if self.fps() > minimum_fps {
+                    self.level += 1;
+                }
+                self.congested_samples = 0;
+            }
+        } else {
+            self.congested_samples = 0;
+            self.clear_samples += 1;
+            if self.clear_samples == 8 {
+                self.level = self.level.saturating_sub(1);
+                self.clear_samples = 0;
+            }
+        }
+        previous != self.level
+    }
 }
 
 struct MediaFoundation;
@@ -128,6 +213,7 @@ struct Encoder {
     transform: IMFTransform,
     output: MFT_OUTPUT_STREAM_INFO,
     sample_duration: i64,
+    bitrate: u32,
 }
 
 impl Encoder {
@@ -163,8 +249,14 @@ impl Encoder {
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             let output = transform.GetOutputStreamInfo(0)?;
-            Ok(Self { transform, output, sample_duration: 10_000_000 / i64::from(fps) })
+            Ok(Self { transform, output, bitrate, sample_duration: 10_000_000 / i64::from(fps) })
         }
+    }
+
+    fn set_bitrate(&self, bitrate: u32) -> bool {
+        self.transform.cast::<ICodecAPI>().and_then(|codec| unsafe {
+            codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bitrate))
+        }).is_ok()
     }
 
     fn push(&self, pixels: &[u8], index: u64) -> Result<()> {
@@ -223,6 +315,25 @@ impl Encoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_pacing_drops_quickly_and_recovers_gradually() {
+        for (max_fps, slowest_fps) in [(60, 15), (15, 7)] {
+            let mut pacing = PreviewPacing::new(max_fps);
+            let start = pacing.sampled;
+            assert!(!pacing.sample(start, true));
+            assert_eq!(pacing.fps(), max_fps);
+            for step in 1..12 {
+                pacing.sample(start + Duration::from_millis(step * 500), true);
+            }
+            assert_eq!(pacing.fps(), slowest_fps);
+            for step in 12..19 {
+                assert!(!pacing.sample(start + Duration::from_millis(step * 500), false));
+            }
+            assert!(pacing.sample(start + Duration::from_millis(19 * 500), false));
+            assert!(pacing.fps() > slowest_fps);
+        }
+    }
 
     #[test]
     fn preview_encoder_produces_annex_b_parameter_sets_and_idr() {

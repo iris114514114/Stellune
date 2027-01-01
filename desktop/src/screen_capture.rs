@@ -17,6 +17,10 @@ pub(crate) struct Screen {
     source_height: usize,
     rotation: DXGI_MODE_ROTATION,
     pointer: Option<POINT>,
+    pointer_drawn: bool,
+    mapped_stride: usize,
+    columns: Vec<usize>,
+    rows: Vec<usize>,
     ready: bool,
     pub width: usize,
     pub height: usize,
@@ -112,6 +116,10 @@ impl Screen {
             source_height: height as usize,
             rotation: desc.Rotation,
             pointer: None,
+            pointer_drawn: false,
+            mapped_stride: 0,
+            columns: Vec::new(),
+            rows: Vec::new(),
             ready: false,
             width: ((f64::from(display_width) * scale) as usize & !1).max(16),
             height: ((f64::from(display_height) * scale) as usize & !1).max(16),
@@ -120,7 +128,7 @@ impl Screen {
 
     /// A timeout on a static desktop reuses the last image. Pointer-only
     /// updates need no GPU readback once we have a desktop image.
-    pub fn read_nv12(&mut self, output: &mut [u8]) -> Result<bool> {
+    pub fn read_nv12(&mut self, output: &mut [u8], with_pointer: &mut [u8]) -> Result<bool> {
         unsafe {
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut resource = None;
@@ -130,6 +138,7 @@ impl Screen {
                 Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(self.ready),
                 Err(error) => return Err(error.into()),
             }
+            let old_pointer = self.pointer;
             if info.LastMouseUpdateTime != 0 {
                 self.pointer = info.PointerPosition.Visible.as_bool().then_some(info.PointerPosition.Position);
             }
@@ -149,16 +158,24 @@ impl Screen {
                 self.context.Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapping))?;
                 let stride = mapping.RowPitch as usize;
                 let source = std::slice::from_raw_parts(mapping.pData.cast::<u8>(), stride * self.source_height);
-                self.convert(source, stride, output);
+                self.prepare_offsets(stride);
+                self.convert(source, output);
                 self.context.Unmap(&self.staging, 0);
                 self.ready = true;
+            }
+            if changed || old_pointer != self.pointer {
+                self.pointer_drawn = self.overlay_pointer(output, with_pointer);
             }
             Ok(self.ready)
         }
     }
 
-    pub fn with_pointer<'a>(&self, desktop: &'a [u8], scratch: &'a mut [u8]) -> &'a [u8] {
-        let Some(pointer) = self.pointer else { return desktop };
+    pub fn with_pointer<'a>(&self, desktop: &'a [u8], overlay: &'a [u8]) -> &'a [u8] {
+        if self.pointer_drawn { overlay } else { desktop }
+    }
+
+    fn overlay_pointer(&self, desktop: &[u8], scratch: &mut [u8]) -> bool {
+        let Some(pointer) = self.pointer else { return false };
         let rotated = matches!(self.rotation, DXGI_MODE_ROTATION_ROTATE90 | DXGI_MODE_ROTATION_ROTATE270);
         let (display_width, display_height) = if rotated {
             (self.source_height, self.source_width)
@@ -167,31 +184,37 @@ impl Screen {
         };
         let x = pointer.x as isize * self.width as isize / display_width as isize;
         let y = pointer.y as isize * self.height as isize / display_height as isize;
-        if x >= self.width as isize || y >= self.height as isize { return desktop; }
+        if x >= self.width as isize || y >= self.height as isize { return false; }
         scratch.copy_from_slice(desktop);
         draw_pointer(scratch, self.width, self.height, x, y);
-        scratch
+        true
     }
 
-    fn convert(&self, bgra: &[u8], stride: usize, output: &mut [u8]) {
+    fn prepare_offsets(&mut self, stride: usize) {
+        if self.mapped_stride == stride { return; }
+        self.mapped_stride = stride;
         let (width, height) = (self.width, self.height);
         let (source_width, source_height) = (self.source_width, self.source_height);
-        let (luma, chroma) = output.split_at_mut(width * height);
         let pixel_bytes = if self.hdr_to_srgb.is_some() { 8 } else { 4 };
-        let columns: Vec<_> = (0..width).map(|x| match self.rotation {
+        self.columns = (0..width).map(|x| match self.rotation {
             DXGI_MODE_ROTATION_ROTATE90 => (source_height - 1 - x * source_height / width) * stride,
             DXGI_MODE_ROTATION_ROTATE180 => (source_width - 1 - x * source_width / width) * pixel_bytes,
             DXGI_MODE_ROTATION_ROTATE270 => (x * source_height / width) * stride,
             _ => (x * source_width / width) * pixel_bytes,
         }).collect();
-        for y in 0..height {
-            let row = match self.rotation {
-                DXGI_MODE_ROTATION_ROTATE90 => (y * source_width / height) * pixel_bytes,
-                DXGI_MODE_ROTATION_ROTATE180 => (source_height - 1 - y * source_height / height) * stride,
-                DXGI_MODE_ROTATION_ROTATE270 => (source_width - 1 - y * source_width / height) * pixel_bytes,
-                _ => (y * source_height / height) * stride,
-            };
-            for (x, column) in columns.iter().enumerate() {
+        self.rows = (0..height).map(|y| match self.rotation {
+            DXGI_MODE_ROTATION_ROTATE90 => (y * source_width / height) * pixel_bytes,
+            DXGI_MODE_ROTATION_ROTATE180 => (source_height - 1 - y * source_height / height) * stride,
+            DXGI_MODE_ROTATION_ROTATE270 => (source_width - 1 - y * source_width / height) * pixel_bytes,
+            _ => (y * source_height / height) * stride,
+        }).collect();
+    }
+
+    fn convert(&self, bgra: &[u8], output: &mut [u8]) {
+        let width = self.width;
+        let (luma, chroma) = output.split_at_mut(width * self.height);
+        for (y, row) in self.rows.iter().enumerate() {
+            for (x, column) in self.columns.iter().enumerate() {
                 let pixel = row + column;
                 let (r, g, b) = if let Some(table) = &self.hdr_to_srgb {
                     let sample = |offset| {
