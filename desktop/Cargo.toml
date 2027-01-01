@@ -58,6 +58,7 @@ winresource = "0.1.19"
 [target.'cfg(windows)'.dependencies]
 bytes = "1"
 hmac = "0.12"
+if-addrs = "0.13.4"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
 webrtc = "0.11"
 windows = { version = "0.58.0", features = [

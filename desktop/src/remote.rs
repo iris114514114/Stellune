@@ -20,6 +20,7 @@ use webrtc::peer_connection::{
     sdp::session_description::RTCSessionDescription, RTCPeerConnection,
 };
 use webrtc::ice_transport::ice_server::RTCIceServer;
+use webrtc::util::vnet::{interface::Interface, net::Net};
 
 use crate::{app::App, config::parse_id, crypto, protocol};
 
@@ -142,13 +143,76 @@ fn runtime() -> Result<&'static Runtime> {
     Ok(RUNTIME.get_or_init(|| rt))
 }
 
-async fn answer(offer: String, id: protocol::DeviceId, control_port: u16) -> Result<(Arc<RTCPeerConnection>, String)> {
+fn direct_address(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => !is_tailscale(ip) && !v4.is_loopback() && !v4.is_link_local()
+            && !v4.is_unspecified() && !v4.is_multicast(),
+        // Only global unicast IPv6 can be routed between the two networks.
+        IpAddr::V6(v6) => v6.octets()[0] & 0xe0 == 0x20,
+    }
+}
+
+fn ice_interface(name: String, ip: IpAddr) -> Option<Interface> {
+    if !direct_address(ip) {
+        return None;
+    }
+    let addr = Interface::convert((ip, 0).into(), None).ok()?;
+    Some(Interface::new(name, vec![addr]))
+}
+
+fn ice_settings() -> SettingEngine {
     let mut settings = SettingEngine::default();
+    // webrtc-util 0.9 reads SOCKADDR_IN6 as native-endian words on Windows.
+    // Supply byte-accurate addresses for each offer, retaining native UDP sockets.
+    if let Ok(adapters) = if_addrs::get_if_addrs() {
+        let interfaces: Vec<_> = adapters.into_iter()
+            .filter_map(|adapter| ice_interface(adapter.name, adapter.addr.ip()))
+            .collect();
+        if !interfaces.is_empty() {
+            settings.set_vnet(Some(Arc::new(Net::Ifs(interfaces))));
+        }
+    }
     settings.set_ip_filter(Box::new(|ip| {
-        // ICE only needs addresses on which the current Windows host can bind.
-        !is_tailscale(ip) && !ip.is_loopback() && std::net::UdpSocket::bind((ip, 0)).is_ok()
+        direct_address(ip) && std::net::UdpSocket::bind((ip, 0)).is_ok()
     }));
-    let api = APIBuilder::new().with_setting_engine(settings).build();
+    settings
+}
+
+#[derive(Debug, Default)]
+struct UdpCandidates {
+    host_v4: usize,
+    host_v6: usize,
+    srflx_v4: usize,
+    srflx_v6: usize,
+}
+
+fn udp_candidates(sdp: &str) -> UdpCandidates {
+    let mut counts = UdpCandidates::default();
+    for line in sdp.lines().filter(|line| line.starts_with("a=candidate:")) {
+        let mut fields = line.split_ascii_whitespace();
+        if !fields.nth(2).is_some_and(|s| s.eq_ignore_ascii_case("udp")) {
+            continue;
+        }
+        let Some(ip) = fields.nth(1).and_then(|s| s.parse::<IpAddr>().ok()) else {
+            continue;
+        };
+        if !direct_address(ip) {
+            continue;
+        }
+        match (ip, fields.nth(2)) {
+            (IpAddr::V4(_), Some("host")) => counts.host_v4 += 1,
+            (IpAddr::V6(_), Some("host")) => counts.host_v6 += 1,
+            (IpAddr::V4(_), Some("srflx")) => counts.srflx_v4 += 1,
+            (IpAddr::V6(_), Some("srflx")) => counts.srflx_v6 += 1,
+            _ => {}
+        }
+    }
+    counts
+}
+
+async fn answer(offer: String, id: protocol::DeviceId, control_port: u16) -> Result<(Arc<RTCPeerConnection>, String)> {
+    log::info!("ICE remote {:?}", udp_candidates(&offer));
+    let api = APIBuilder::new().with_setting_engine(ice_settings()).build();
     let peer = Arc::new(api.new_peer_connection(RTCConfiguration {
         ice_servers: vec![RTCIceServer { urls: vec![STUN.to_owned()], ..Default::default() }],
         ..Default::default()
@@ -204,7 +268,10 @@ async fn answer(offer: String, id: protocol::DeviceId, control_port: u16) -> Res
         Ok::<_, anyhow::Error>(peer.local_description().await.context("missing local SDP")?.sdp)
     }.await;
     match result {
-        Ok(sdp) => Ok((peer, sdp)),
+        Ok(sdp) => {
+            log::info!("ICE local {:?}", udp_candidates(&sdp));
+            Ok((peer, sdp))
+        }
         Err(error) => {
             let _ = peer.close().await;
             Err(error)
@@ -248,14 +315,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ice_keeps_ipv6_bytes_and_excludes_tunnel_and_link_local_addresses() {
+        let ip: IpAddr = "2001:db8:102:304:506:708:90a:b0c".parse().unwrap();
+        let iface = ice_interface("WLAN".into(), ip).unwrap();
+        assert_eq!(iface.addrs()[0].addr(), ip);
+        for addr in ["::1", "fe80::1", "fd7a:115c:a1e0::1", "100.64.0.1", "127.0.0.1"] {
+            assert!(ice_interface("test".into(), addr.parse().unwrap()).is_none());
+        }
+        assert!(direct_address("192.168.1.5".parse().unwrap()));
+    }
+
+    #[test]
+    fn counts_udp_candidates_by_family_without_tunnel_or_tcp() {
+        let counts = udp_candidates(concat!(
+            "a=candidate:1 1 UDP 123 2001:db8::1 55555 typ host\r\n",
+            "a=candidate:2 1 udp 123 192.0.2.1 55555 typ srflx raddr 0.0.0.0 rport 0\r\n",
+            "a=candidate:3 1 tcp 123 192.0.2.1 9 typ host\r\n",
+            "a=candidate:4 1 udp 123 100.64.1.1 55555 typ host\r\n",
+        ));
+        assert_eq!((counts.host_v4, counts.host_v6), (0, 1));
+        assert_eq!((counts.srflx_v4, counts.srflx_v6), (1, 0));
+    }
+
+    #[test]
     fn data_channel_preserves_encrypted_control_datagrams() {
         runtime().unwrap().block_on(async {
             let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
             let port = server.local_addr().unwrap().port();
             let id = [5; protocol::ID_LEN];
             let key = [9; protocol::KEY_LEN];
-            let mut settings = SettingEngine::default();
-            settings.set_ip_filter(Box::new(|ip| !is_tailscale(ip)));
+            let settings = ice_settings();
             let peer = APIBuilder::new().with_setting_engine(settings).build()
                 .new_peer_connection(RTCConfiguration::default()).await.unwrap();
             let channel = peer.create_data_channel(CHANNEL, None).await.unwrap();
