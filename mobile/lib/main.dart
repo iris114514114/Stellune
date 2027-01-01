@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'state/scope.dart';
+import 'state/connection_activity.dart';
 import 'ui/screens/control_screen.dart';
 import 'ui/screens/discovery_screen.dart';
 import 'ui/theme.dart';
@@ -16,6 +17,7 @@ Future<void> main() async {
   final prefs = await SharedPreferences.getInstance();
   final services = await AirWandServices.create(prefs);
   Haptic.bind(services.settings);
+  ConnectionActivity(services).start();
   runApp(AirWandApp(services: services));
 }
 
@@ -32,6 +34,7 @@ class AirWandApp extends StatelessWidget {
         listenable: services.settings,
         builder: (context, _) => MaterialApp(
           title: '星汐',
+          initialRoute: '/',
           debugShowCheckedModeBanner: false,
           theme: PrismTheme.light(),
           darkTheme: PrismTheme.dark(),
