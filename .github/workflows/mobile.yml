@@ -107,7 +107,7 @@ jobs:
     name: iOS (unsigned IPA)
     # Dependabot PRs skip the scarce macOS runners; Linux/Windows jobs still check them.
     if: github.actor != 'dependabot[bot]'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 25
     defaults:
       run:
@@ -183,3 +183,4 @@ jobs:
             release-assets/airwand-ios-unsigned.ipa
           fail_on_unmatched_files: true
           generate_release_notes: true
+
