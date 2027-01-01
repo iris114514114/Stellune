@@ -4,48 +4,44 @@
 
 <h1 align="center">星汐 · Stellune</h1>
 
-<p align="center">用 iPhone 控制 Windows，支持 Wi-Fi 和低功耗蓝牙（BLE）。</p>
+<p align="center">用 iPhone 看见并控制 Windows 桌面。免费开源，支持 Wi-Fi、蓝牙和 Tailscale 跨网连接。</p>
 
 <p align="center">
-  基于 <a href="https://github.com/0xCodez/AirWand">0xCodez / AirWand</a> 二次开发 ·
-  <a href="LICENSE">MIT 许可证</a>
+  <a href="https://github.com/iris114514114/Stellune/releases">下载安装</a> ·
+  <a href="LICENSE">MIT 许可证</a> ·
+  <a href="https://github.com/0xCodez/AirWand">原始项目 AirWand</a>
 </p>
 
-## 从 AirWand 到星汐
+## 能做什么
 
-星汐沿用了 AirWand 的触控板、陀螺仪指针、键盘和媒体遥控功能，主要为 iPhone 和 Windows 增加了以下功能。
+- **实时桌面**　用 Wi-Fi 连接后，点按首页预览即可开始或停止视频。长按进入大屏，正在播放的画面可以继续看。大屏模式最高 60 帧/秒，实际帧率取决于设备和网络。Windows 在手机请求视频时开始采集，并针对 HDR 桌面调整预览亮度。
+- **大屏操控**　竖屏可在画面下方切换触控板与键盘，横屏时触控板在右侧。工具栏可切换方向、一键显示 Windows 桌面，或用放大镜跟随鼠标，将附近画面放大 2 倍。
+- **触控板与遥控**　支持多指手势、惯性滚动、陀螺仪指针、键盘和媒体控制。触控板支持三档震动反馈。播放器显示 Windows 回传的播放状态，并提供音量加减按钮。
+- **连接状态**　App 可切换简体中文和英文。支持灵动岛的 iPhone 可查看连接状态，长按展开后可手动重连。Windows 托盘可管理配对与登录后自动启动。
 
-- **蓝牙直连**　没有共用 Wi-Fi 时也能控制电脑。移动指令积压时会合并位移，减少停手后光标继续移动的现象。
-- **触控板反馈**　点击、右键、拖拽锁定各有不同的震动。在 `Settings → Feedback` 中可选择三档力度、试震或关闭滚动反馈。
-- **光标预览**　电脑回传实际光标位置。更换显示器后，手机会按当前屏幕的尺寸和缩放比例更新预览。
-- **Windows 托盘**　同一个进程处理 Wi-Fi 和蓝牙。右键点击托盘图标即可管理配对和开机自启。
+## 安装与配对
 
-## 开始使用
+1. **Windows**　从发布页下载 Windows x64 ZIP 并解压，运行 `Stellune.exe`。主程序和 `airwand_core.dll` 需要留在同一个目录。需要登录后自动启动时，在星汐托盘菜单中开启。
+2. **iPhone**　下载未签名的 IPA，用 iLoader 等侧载工具签名安装。覆盖升级时沿用原签名账号及应用标识 `app.airwand`，以保留配对。
+3. **首次配对**　让两端连接同一局域网，允许 iPhone 上的本地网络访问权限，然后选中电脑。搜索不到时可手动输入电脑 IP。使用蓝牙时，打开两端的蓝牙并授予 App 权限。首次连接时核对两端显示的配对码。
 
-从 [Windows 构建记录](https://github.com/iris114514114/Stellune/actions/workflows/desktop.yml) 和 [iOS 构建记录](https://github.com/iris114514114/Stellune/actions/workflows/mobile.yml) 选择对应版本的成功构建，在 **Artifacts** 中下载文件。
+蓝牙模式可操作鼠标、键盘和媒体。实时桌面需要 Wi-Fi 模式，也可通过 Tailscale 网络使用。
 
-1. **Windows**　解压 `airwand-windows`，将 `Stellune.exe` 和 `airwand_core.dll` 放在同一目录，运行 `Stellune.exe`。
-2. **iPhone**　解压 `airwand-ios`，为其中的 IPA 签名后安装。升级时请沿用原签名账号和应用标识，以便保留配对。
-3. **连接**　选择 Wi-Fi 时，让两端连入同一局域网并允许本地网络访问。如果搜不到电脑，可手动输入电脑的局域网 IP。选择蓝牙时，打开两端蓝牙并允许星汐访问蓝牙。首次连接时核对两端的配对码。
+## 跨网连接（实验）
 
-## 用 Tailscale 跨网控制（实验）
+1. 在 Windows 和 iPhone 安装 [Tailscale](https://tailscale.com/download)，让两台设备加入同一个 Tailscale 网络。
+2. 在 Windows 运行星汐。在 Tailscale 中找到这台电脑的 IPv4 地址，也可以在 PowerShell 中运行 `tailscale ip -4`。
+3. 在 iPhone 打开 Tailscale，在星汐中选择 Wi-Fi，手动输入这个 IPv4 地址并连接。可以切到蜂窝网络验证。
 
-1. 在 Windows 和 iPhone 安装 [Tailscale](https://tailscale.com/download)，登录并将两台设备加入同一个 Tailscale 网络。
-2. 在 Windows 保持星汐运行，在 Tailscale 里查看这台电脑的 IPv4 地址，也可以在 PowerShell 运行 `tailscale ip -4`。
-3. 在 iPhone 打开 Tailscale 连接，然后在星汐切换到 **Wi-Fi**，点 **Enter IP manually**，输入电脑的 Tailscale IPv4 地址并点 **Connect**。如果弹出配对请求，在电脑上核对配对码并允许。
-4. 验证时可以关闭 iPhone 的 Wi-Fi，用蜂窝数据试一下移动鼠标、点击和输入文字。
+使用 Tailscale 地址连接时，星汐会优先尝试用 WebRTC 直连控制，超时后回退到 Tailscale。能否直连取决于两端网络。视频沿用 Wi-Fi 模式的 TCP 连接。点按延迟区域可以查看网络详情。
 
-两端升级后，使用 Windows 的 Tailscale IP 连接时，星汐会先尝试 WebRTC 点对点直连。直连超时后自动切回 Tailscale，由 Tailscale 选择可用线路。点击控制界面顶部的延迟区域，可以查看连接方式、往返延迟和可读取的中继地区。
-
-如果连接失败，先确认两台设备都在 Tailscale 中在线，再检查 Windows 防火墙是否允许从 Tailscale 接口访问星汐的 TCP 和 UDP `47821`。TCP 用于配对，UDP 用于控制。
-
-如果操控延迟偏高，在 Windows 运行 `tailscale ping <iPhone 的 Tailscale IP>`。输出里的 `via DERP` 表示经中继转发。如果多次探测仍走中继，可以让其中一端换一条网络，再测试能否直连。[Tailscale 连接类型说明](https://tailscale.com/kb/1257/connection-types)
+连接失败时，先确认两端在 Tailscale 中在线，再检查 Windows 防火墙是否允许通过 Tailscale 接口访问星汐的 TCP 和 UDP `47821`。如果延迟偏高，可在 Windows 运行 `tailscale ping <iPhone 的 Tailscale IP>`。输出中的 `via DERP` 表示当前经中继转发。[Tailscale 连接类型说明](https://tailscale.com/kb/1257/connection-types)
 
 ## 源码与致谢
 
-[手机端](mobile/) · [电脑端](desktop/) · [图标生成脚本](mobile/tool/stellune_icon.py) · [原版使用与构建说明](https://github.com/iris114514114/Stellune/blob/37d27e5746432e917451729e887d59260f5432b9/README.md)
+[手机端源码](mobile/) · [Windows 端源码](desktop/) · [Windows 构建记录](https://github.com/iris114514114/Stellune/actions/workflows/desktop.yml) · [iOS 构建记录](https://github.com/iris114514114/Stellune/actions/workflows/mobile.yml)
 
-原作是 [0xCodez 的 AirWand](https://github.com/0xCodez/AirWand)。感谢 AirWand 的所有贡献者。原作的灵感来自 Coolerwave 的 [AimMac](https://github.com/Coolerwave/AimMac)。
+星汐基于 [0xCodez 的 AirWand](https://github.com/0xCodez/AirWand) 开发，感谢 AirWand 的所有贡献者。AirWand 的灵感来自 Coolerwave 的 [AimMac](https://github.com/Coolerwave/AimMac)。
 
 本项目沿用 [MIT 许可证](LICENSE)，保留原作版权声明。
 
