@@ -11,6 +11,7 @@ import '../../state/settings.dart';
 import '../prism/prism.dart';
 import 'discovery_screen.dart';
 import 'mode_kit.dart';
+import '../ui_language.dart';
 
 /// Settings: pointer, gestures, feedback, this phone, paired computers.
 class SettingsScreen extends StatelessWidget {
@@ -71,16 +72,29 @@ class _Body extends StatelessWidget {
               onTap: () => Navigator.of(context).maybePop(),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                child: Text('Done', style: uiText(15, weight: FontWeight.w600)),
+                child: Text(context.tr('Done'), style: uiText(15, weight: FontWeight.w600)),
               ),
             ),
           ]),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 4, 4, 18),
-          child: Text('Settings',
+          child: Text(context.tr('Settings'),
               style: uiText(34, weight: FontWeight.w700, tracking: -0.035)),
         ),
+        _Group(children: [
+          _Row(
+            label: 'Language',
+            trailing: ModeSegmented<String>(
+              options: const [('en', 'English'), ('zh', '简体中文')],
+              value: st.language,
+              onChanged: (value) {
+                s.haptics.selection();
+                st.language = value;
+              },
+            ),
+          ),
+        ]),
         if (Platform.isIOS && active != null && !active.isMac) ...[
           const _GroupH('Connection'),
           _Group(children: <Widget>[
@@ -331,10 +345,10 @@ class _Row extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(label, style: uiText(15, color: muted ? P.text3 : P.text, tracking: -0.005)),
+                Text(icon == null ? context.tr(label) : label, style: uiText(15, color: muted ? P.text3 : P.text, tracking: -0.005)),
                 if (hint != null) ...<Widget>[
                   const SizedBox(height: 2),
-                  Text(hint!, style: uiText(12, color: P.text3, tracking: 0)),
+                  Text(context.tr(hint!), style: uiText(12, color: P.text3, tracking: 0)),
                 ],
               ],
             ),
@@ -368,7 +382,7 @@ class _SliderRow extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
       child: Column(children: <Widget>[
         Row(children: <Widget>[
-          Expanded(child: Text(label, style: uiText(15))),
+          Expanded(child: Text(context.tr(label), style: uiText(15))),
           Cap(value),
         ]),
         const SizedBox(height: 2),
@@ -407,7 +421,7 @@ class _PillBtn extends StatelessWidget {
         margin: const EdgeInsets.only(left: 4),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(color: P.hair, borderRadius: BorderRadius.circular(999)),
-        child: Text(label,
+        child: Text(context.tr(label),
             style: uiText(12.5, weight: FontWeight.w600, color: danger ? P.bad : P.text2)),
       ),
     );

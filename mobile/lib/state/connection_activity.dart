@@ -14,13 +14,14 @@ class ConnectionActivity with WidgetsBindingObserver {
   final AirWandServices services;
   static const _channel = MethodChannel('app.airwand/connection-activity');
   static final _clock = Stopwatch()..start();
-  (LinkState, ControlRoute?)? _published;
+  (LinkState, ControlRoute?, String)? _published;
   int _lastUpdate = -10000;
 
   void start() {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
     WidgetsBinding.instance.addObserver(this);
     services.control.addListener(_update);
+    services.settings.addListener(_update);
     final initial = Uri.tryParse(
         WidgetsBinding.instance.platformDispatcher.defaultRouteName);
     if (initial != null) _handle(initial);
@@ -47,14 +48,18 @@ class ConnectionActivity with WidgetsBindingObserver {
 
   void _update() {
     final control = services.control;
-    final current = (control.state, control.route);
+    final current = (control.state, control.route, services.settings.language);
     final now = _clock.elapsedMilliseconds;
     if (_published == current && now - _lastUpdate < 8000) return;
     _published = current;
     _lastUpdate = now;
     unawaited(_send(
       control.host == null ? 'end' : 'update',
-      {'state': control.state.name, 'route': control.route?.shortLabel ?? ''},
+      {
+        'state': control.state.name,
+        'route': control.route?.shortLabel ?? '',
+        'language': services.settings.language
+      },
     ));
   }
 

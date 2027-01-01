@@ -3,6 +3,7 @@
 // spectral light of the trackpad (so a host switch can sweep and retint
 // it) and the remote mirror model.
 
+import '../ui_language.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -318,18 +319,18 @@ class _ControlScreenState extends State<ControlScreen>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Network details', style: PT.display(24)),
+                  Text(context.tr('Network details'), style: PT.display(24)),
                   const SizedBox(height: 12),
                   for (final (label, value) in details)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 7),
                       child: Row(
                         children: [
-                          Text(label, style: PT.body.copyWith(color: P.text2)),
+                          Text(context.tr(label), style: PT.body.copyWith(color: P.text2)),
                           const SizedBox(width: 16),
                           Expanded(
                             child: Text(
-                              value,
+                              context.tr(value),
                               textAlign: TextAlign.end,
                               style: PT.body.copyWith(color: P.text),
                             ),
@@ -443,7 +444,12 @@ class _ControlScreenState extends State<ControlScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      if (!_desktopExpanded) _topBar(host),
+                      AnimatedSize(
+                        alignment: Alignment.bottomCenter,
+                        duration: _reduce ? Duration.zero : const Duration(milliseconds: 320),
+                        curve: Curves.easeInOutCubic,
+                        child: _desktopExpanded ? const SizedBox(width: double.infinity) : _topBar(host),
+                      ),
                       Expanded(
                         child: host == null
                             ? _empty()
@@ -452,8 +458,11 @@ class _ControlScreenState extends State<ControlScreen>
                                 child: _view(host),
                               )),
                       ),
-                      if (!_desktopExpanded)
-                        Padding(
+                      AnimatedSize(
+                        alignment: Alignment.topCenter,
+                        duration: _reduce ? Duration.zero : const Duration(milliseconds: 320),
+                        curve: Curves.easeInOutCubic,
+                        child: _desktopExpanded ? const SizedBox(width: double.infinity) : Padding(
                           padding:
                               EdgeInsets.fromLTRB(14, 10, 14, pad.bottom + 12),
                           child: Center(
@@ -467,6 +476,7 @@ class _ControlScreenState extends State<ControlScreen>
                             ),
                           ),
                         ),
+                      ),
                     ],
                   ),
                 ),
@@ -527,12 +537,12 @@ class _ControlScreenState extends State<ControlScreen>
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Text(
-              'NO COMPUTER',
+              context.tr('NO COMPUTER'),
               style: PT.mono(9).copyWith(color: P.text3),
             ),
             const SizedBox(height: 10),
             Text(
-              'Pair a Mac or PC to start',
+              context.tr('Pair a Mac or PC to start'),
               textAlign: TextAlign.center,
               style: PT.display(22).copyWith(
                 fontWeight: FontWeight.w600,
@@ -553,7 +563,7 @@ class _ControlScreenState extends State<ControlScreen>
                   height: 44,
                   child: Center(
                     child: Text(
-                      'Find computers',
+                      context.tr('Find computers'),
                       style: PT.display(15).copyWith(
                         fontWeight: FontWeight.w600,
                         color: P.text,
@@ -638,7 +648,7 @@ class _RoundGlassButtonState extends State<_RoundGlassButton> {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: widget.label,
+      label: context.tr(widget.label),
       child: GestureDetector(
         onTapDown: (_) => _set(true),
         onTapUp: (_) => _set(false),

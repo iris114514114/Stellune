@@ -1,3 +1,4 @@
+import '../ui_language.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -295,7 +296,7 @@ class _AirViewState extends State<AirView> with SingleTickerProviderStateMixin {
                         Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: <Widget>[
-                            Text(_holding ? 'Aiming' : 'Hold to aim',
+                            Text(context.tr(_holding ? 'Aiming' : 'Hold to aim'),
                                 style: uiText(19, weight: FontWeight.w600, tracking: -0.02)),
                             const SizedBox(height: 6),
                             Cap(_state),
@@ -371,7 +372,7 @@ class _Capsule extends StatelessWidget {
                 Icon(icon, size: 16, color: P.text),
                 const SizedBox(width: 8),
               ],
-              Text(label, style: uiText(14, weight: FontWeight.w600)),
+              Text(context.tr(label), style: uiText(14, weight: FontWeight.w600)),
             ],
           ),
         ),

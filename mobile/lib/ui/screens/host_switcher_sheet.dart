@@ -2,6 +2,7 @@
 // perspective, chromatic edge smear, flick-with-momentum springs and an
 // "Add computer" card. Port of b-prism.html "Host switcher: coverflow".
 
+import '../ui_language.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -336,7 +337,7 @@ class _HostSwitcherState extends State<_HostSwitcher>
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
             _cap('$paired paired · UDP ${Proto.port}'),
             const SizedBox(height: 6),
-            Text('Computers', style: PT.display(40)),
+            Text(context.tr('Computers'), style: PT.display(40)),
           ]),
         ),
         Semantics(
@@ -794,7 +795,7 @@ class _AddCard extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               Text(
-                'Add computer',
+                context.tr('Add computer'),
                 style: PT.title.copyWith(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.57),
               ),
               const SizedBox(height: 12),

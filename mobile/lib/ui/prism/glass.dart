@@ -18,6 +18,7 @@ class PrismGlass extends StatefulWidget {
     this.glowAt = Alignment.bottomCenter,
     this.spectrum,
     this.strong = false,
+    this.blurBackdrop = true,
   });
 
   final Widget child;
@@ -29,6 +30,7 @@ class PrismGlass extends StatefulWidget {
   final Alignment glowAt;
   final List<Color>? spectrum;
   final bool strong;
+  final bool blurBackdrop;
 
   @override
   State<PrismGlass> createState() => _PrismGlassState();
@@ -99,6 +101,22 @@ class _PrismGlassState extends State<PrismGlass>
       );
     }
 
+    final panel = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: r,
+        color: strong ? P.glassStrong : P.glass,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: <double>[0, strong ? 0.6 : 0.55],
+          colors: const <Color>[P.sheen, Color(0x00FFFFFF)],
+        ),
+      ),
+      child: CustomPaint(
+        foregroundPainter: _EdgePainter(widget.radius),
+        child: content,
+      ),
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: r,
@@ -113,30 +131,12 @@ class _PrismGlassState extends State<PrismGlass>
       ),
       child: ClipRRect(
         borderRadius: r,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: r,
-              color: strong ? P.glassStrong : P.glass,
-            ),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: r,
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  stops: <double>[0, strong ? 0.6 : 0.55],
-                  colors: const <Color>[P.sheen, Color(0x00FFFFFF)],
-                ),
-              ),
-            child: CustomPaint(
-              foregroundPainter: _EdgePainter(widget.radius),
-              child: content,
-              ),
-            ),
-          ),
-        ),
+        child: widget.blurBackdrop
+            ? BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                child: panel,
+              )
+            : panel,
       ),
     );
   }

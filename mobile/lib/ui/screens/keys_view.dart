@@ -1,3 +1,4 @@
+import '../ui_language.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -393,7 +394,7 @@ class _KeysViewState extends State<KeysView> {
         if (_log.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-            child: Text('Nothing sent yet', style: uiText(13, color: P.text3)),
+            child: Text(context.tr('Nothing sent yet'), style: uiText(13, color: P.text3)),
           ),
         for (final r in _log)
           TweenAnimationBuilder<double>(

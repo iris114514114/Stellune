@@ -7,6 +7,7 @@
 // an intensity spring; the smoothed lights (never raw positions) are pushed
 // to the SpectralController each frame.
 
+import '../ui_language.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -75,7 +76,7 @@ class _PreviewButton extends StatelessWidget {
     return SizedBox.square(
       dimension: 44,
       child: IconButton(
-        tooltip: label,
+        tooltip: context.tr(label),
         onPressed: onPressed,
         icon: Icon(icon, size: 19),
         style: IconButton.styleFrom(
@@ -112,6 +113,7 @@ class _TrackpadViewState extends State<TrackpadView>
   TrackpadEngine? _engine;
   late final Ticker _ticker;
   final _videoKey = GlobalKey();
+  bool _magnified = false;
   Duration _last = Duration.zero;
   Duration _elapsed = Duration.zero;
 
@@ -185,6 +187,7 @@ class _TrackpadViewState extends State<TrackpadView>
   @override
   void didUpdateWidget(TrackpadView old) {
     super.didUpdateWidget(old);
+    if (!widget.desktopExpanded || old.host.id != widget.host.id) _magnified = false;
     if (old.model != widget.model) {
       old.model.removeListener(_onModel);
       widget.model.addListener(_onModel);
@@ -436,6 +439,7 @@ class _TrackpadViewState extends State<TrackpadView>
       deviceId: _s.control.deviceId,
       videoKey: _videoKey,
       expanded: expanded,
+      magnified: expanded && _magnified,
       onExpand: expanded ? null : widget.onExpandDesktop,
     );
     final duration = MediaQuery.disableAnimationsOf(context)
@@ -499,6 +503,7 @@ class _TrackpadViewState extends State<TrackpadView>
         ),
         child: PrismGlass(
           radius: 29,
+          blurBackdrop: false,
           padding: const EdgeInsets.all(7),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -538,7 +543,7 @@ class _TrackpadViewState extends State<TrackpadView>
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              ms == null ? status : '$status · $ms ms',
+                              ms == null ? context.tr(status) : '${context.tr(status)} · $ms ms',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: PT.mono(10).copyWith(color: color),
@@ -562,6 +567,15 @@ class _TrackpadViewState extends State<TrackpadView>
                     ),
                   ),
                   const SizedBox(width: 4),
+                  _PreviewButton(
+                    label: _magnified ? 'Show full desktop' : 'Magnify around cursor',
+                    icon: _magnified ? Icons.zoom_out_rounded : Icons.zoom_in_rounded,
+                    onPressed: () {
+                      _s.haptics.selection();
+                      setState(() => _magnified = !_magnified);
+                    },
+                  ),
+                  const SizedBox(width: 4),
                   if (!horizontal) ...[
                     _PreviewButton(
                       label: widget.desktopKeyboard ? 'Show touchpad' : 'Show keyboard',
@@ -580,7 +594,7 @@ class _TrackpadViewState extends State<TrackpadView>
                 ],
               ),
               const SizedBox(height: 7),
-              Expanded(child: preview),
+              Expanded(child: RepaintBoundary(child: preview)),
             ],
           ),
         ),
@@ -684,7 +698,7 @@ class _TrackpadViewState extends State<TrackpadView>
         Positioned(
           top: 15,
           left: 18,
-          child: Text('TRACKPAD', style: PT.mono(9).copyWith(color: P.text3)),
+          child: Text(context.tr('TRACKPAD'), style: PT.mono(9).copyWith(color: P.text3)),
         ),
         Positioned(
           top: 15,
@@ -708,7 +722,7 @@ class _TrackpadViewState extends State<TrackpadView>
                   label = 'IDLE';
                   color = P.text3;
               }
-              return Text(label, style: PT.mono(9).copyWith(color: color));
+              return Text(context.tr(label), style: PT.mono(9).copyWith(color: color));
             },
           ),
         ),
@@ -728,7 +742,7 @@ class _TrackpadViewState extends State<TrackpadView>
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Text(
-                    'Touch and move',
+                    context.tr('Touch and move'),
                     style: PT.display(20).copyWith(
                       fontWeight: FontWeight.w600,
                       letterSpacing: -0.5,
@@ -737,7 +751,7 @@ class _TrackpadViewState extends State<TrackpadView>
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'TAP TO CLICK · TWO FINGERS SCROLL · THREE SWITCH',
+                    context.tr('TAP TO CLICK · TWO FINGERS SCROLL · THREE SWITCH'),
                     textAlign: TextAlign.center,
                     style: PT.mono(8.5).copyWith(color: P.text3),
                   ),
