@@ -24,6 +24,9 @@ use webrtc::ice_transport::ice_server::RTCIceServer;
 use crate::{app::App, config::parse_id, crypto, protocol};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+const ICE_GATHER_TIMEOUT: Duration = Duration::from_secs(3);
+const ICE_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const ICE_RECONNECT_GRACE: Duration = Duration::from_secs(4);
 const MAX_FRAME: u64 = 32 * 1024;
 const CHANNEL: &str = "stellune-control";
 const STUN: &str = "stun:stun.cloudflare.com:3478";
@@ -114,14 +117,13 @@ pub(crate) fn handle(first: Value, stream: &mut TcpStream, app: &App) -> Result<
     if let Some(peer) = peer {
         runtime()?.spawn(async move {
             let _permit = permit;
-            let deadline = tokio::time::Instant::now() + TIMEOUT;
-            let mut connected = false;
+            let mut deadline = tokio::time::Instant::now() + ICE_CONNECT_TIMEOUT;
             loop {
+                let now = tokio::time::Instant::now();
                 match peer.connection_state() {
-                    RTCPeerConnectionState::Connected => connected = true,
+                    RTCPeerConnectionState::Connected => deadline = now + ICE_RECONNECT_GRACE,
                     RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed => break,
-                    RTCPeerConnectionState::Disconnected if connected => break,
-                    _ if !connected && tokio::time::Instant::now() > deadline => break,
+                    _ if now >= deadline => break,
                     _ => {}
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -142,7 +144,10 @@ fn runtime() -> Result<&'static Runtime> {
 
 async fn answer(offer: String, id: protocol::DeviceId, control_port: u16) -> Result<(Arc<RTCPeerConnection>, String)> {
     let mut settings = SettingEngine::default();
-    settings.set_ip_filter(Box::new(|ip| !is_tailscale(ip) && !ip.is_loopback()));
+    settings.set_ip_filter(Box::new(|ip| {
+        // ICE only needs addresses on which the current Windows host can bind.
+        !is_tailscale(ip) && !ip.is_loopback() && std::net::UdpSocket::bind((ip, 0)).is_ok()
+    }));
     let api = APIBuilder::new().with_setting_engine(settings).build();
     let peer = Arc::new(api.new_peer_connection(RTCConfiguration {
         ice_servers: vec![RTCIceServer { urls: vec![STUN.to_owned()], ..Default::default() }],
@@ -195,7 +200,7 @@ async fn answer(offer: String, id: protocol::DeviceId, control_port: u16) -> Res
         let answer = peer.create_answer(None).await?;
         let mut gathered = peer.gathering_complete_promise().await;
         peer.set_local_description(answer).await?;
-        let _ = tokio::time::timeout(Duration::from_secs(2), gathered.recv()).await;
+        let _ = tokio::time::timeout(ICE_GATHER_TIMEOUT, gathered.recv()).await;
         Ok::<_, anyhow::Error>(peer.local_description().await.context("missing local SDP")?.sdp)
     }.await;
     match result {
