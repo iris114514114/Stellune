@@ -1,6 +1,7 @@
 //! Read the primary monitor from the DXGI desktop compositor.
 use anyhow::{bail, ensure, Context, Result};
 use windows::core::Interface;
+use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::{HMODULE, POINT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -11,6 +12,7 @@ pub(crate) struct Screen {
     duplication: IDXGIOutputDuplication,
     context: ID3D11DeviceContext,
     staging: ID3D11Texture2D,
+    hdr_to_srgb: Option<Vec<u8>>,
     source_width: usize,
     source_height: usize,
     rotation: DXGI_MODE_ROTATION,
@@ -57,8 +59,28 @@ impl Screen {
         )?;
         let device = device.context("creating desktop capture device")?;
         let context = context.context("creating desktop capture context")?;
-        let duplication = output.DuplicateOutput(&device)?;
+        let hdr = output.cast::<IDXGIOutput6>().ok()
+            .and_then(|output| output.GetDesc1().ok())
+            .is_some_and(|desc| desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+        let duplication = if hdr {
+            output.cast::<IDXGIOutput5>()?.DuplicateOutput1(&device, 0,
+                &[DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM])?
+        } else {
+            output.DuplicateOutput(&device)?
+        };
         let desc = duplication.GetDesc();
+        let format = desc.ModeDesc.Format;
+        let hdr_to_srgb = if format == DXGI_FORMAT_R16G16B16A16_FLOAT {
+            let white = sdr_white_level(&output.GetDesc()?.DeviceName).unwrap_or(2.5);
+            log::info!("Preview HDR scRGB to SDR, reference white {:.0} nits", white * 80.0);
+            Some((0..=0x7fff).map(|bits| linear_to_srgb(positive_half(bits) / white)).collect())
+        } else {
+            ensure!(format == DXGI_FORMAT_B8G8R8A8_UNORM, "unsupported capture pixel format");
+            if hdr {
+                log::warn!("HDR output returned 8-bit desktop duplication");
+            }
+            None
+        };
         let (width, height) = (desc.ModeDesc.Width, desc.ModeDesc.Height);
         ensure!(width > 0 && height > 0, "invalid desktop size");
         let mut staging = None;
@@ -68,7 +90,7 @@ impl Screen {
                 Height: height,
                 MipLevels: 1,
                 ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                Format: format,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 Usage: D3D11_USAGE_STAGING,
                 CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
@@ -85,6 +107,7 @@ impl Screen {
             .min(f64::from(bounds.1) / f64::from(display_height)).min(1.0);
         Ok(Self {
             duplication, context, staging: staging.context("creating desktop staging texture")?,
+            hdr_to_srgb,
             source_width: width as usize,
             source_height: height as usize,
             rotation: desc.Rotation,
@@ -154,22 +177,31 @@ impl Screen {
         let (width, height) = (self.width, self.height);
         let (source_width, source_height) = (self.source_width, self.source_height);
         let (luma, chroma) = output.split_at_mut(width * height);
+        let pixel_bytes = if self.hdr_to_srgb.is_some() { 8 } else { 4 };
         let columns: Vec<_> = (0..width).map(|x| match self.rotation {
             DXGI_MODE_ROTATION_ROTATE90 => (source_height - 1 - x * source_height / width) * stride,
-            DXGI_MODE_ROTATION_ROTATE180 => (source_width - 1 - x * source_width / width) * 4,
+            DXGI_MODE_ROTATION_ROTATE180 => (source_width - 1 - x * source_width / width) * pixel_bytes,
             DXGI_MODE_ROTATION_ROTATE270 => (x * source_height / width) * stride,
-            _ => (x * source_width / width) * 4,
+            _ => (x * source_width / width) * pixel_bytes,
         }).collect();
         for y in 0..height {
             let row = match self.rotation {
-                DXGI_MODE_ROTATION_ROTATE90 => (y * source_width / height) * 4,
+                DXGI_MODE_ROTATION_ROTATE90 => (y * source_width / height) * pixel_bytes,
                 DXGI_MODE_ROTATION_ROTATE180 => (source_height - 1 - y * source_height / height) * stride,
-                DXGI_MODE_ROTATION_ROTATE270 => (source_width - 1 - y * source_width / height) * 4,
+                DXGI_MODE_ROTATION_ROTATE270 => (source_width - 1 - y * source_width / height) * pixel_bytes,
                 _ => (y * source_height / height) * stride,
             };
             for (x, column) in columns.iter().enumerate() {
                 let pixel = row + column;
-                let (b, g, r) = (i32::from(bgra[pixel]), i32::from(bgra[pixel + 1]), i32::from(bgra[pixel + 2]));
+                let (r, g, b) = if let Some(table) = &self.hdr_to_srgb {
+                    let sample = |offset| {
+                        let bits = u16::from_le_bytes([bgra[pixel + offset], bgra[pixel + offset + 1]]);
+                        if bits & 0x8000 == 0 { i32::from(table[bits as usize]) } else { 0 }
+                    };
+                    (sample(0), sample(2), sample(4))
+                } else {
+                    (i32::from(bgra[pixel + 2]), i32::from(bgra[pixel + 1]), i32::from(bgra[pixel]))
+                };
                 luma[y * width + x] = bt709_luma(r, g, b);
                 if x % 2 == 0 && y % 2 == 0 {
                     let offset = (y / 2) * width + x;
@@ -179,6 +211,58 @@ impl Screen {
             }
         }
     }
+}
+
+fn positive_half(bits: u16) -> f32 {
+    let exponent = i32::from(bits >> 10);
+    let fraction = f32::from(bits & 1023) / 1024.0;
+    match exponent {
+        0 => fraction * 2f32.powi(-14),
+        31 => if fraction == 0.0 { f32::INFINITY } else { 0.0 },
+        _ => (1.0 + fraction) * 2f32.powi(exponent - 15),
+    }
+}
+
+fn linear_to_srgb(value: f32) -> u8 {
+    let v = value.clamp(0.0, 1.0);
+    let encoded = if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (encoded * 255.0).round() as u8
+}
+
+unsafe fn sdr_white_level(device: &[u16; 32]) -> Option<f32> {
+    let (mut path_count, mut mode_count) = (0, 0);
+    GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count).ok().ok()?;
+    let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+    let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+    QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut path_count, paths.as_mut_ptr(),
+        &mut mode_count, modes.as_mut_ptr(), None).ok().ok()?;
+    for path in &paths[..path_count as usize] {
+        let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                size: std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                adapterId: path.sourceInfo.adapterId,
+                id: path.sourceInfo.id,
+            },
+            ..Default::default()
+        };
+        if DisplayConfigGetDeviceInfo(&mut source.header) != 0 || &source.viewGdiDeviceName != device {
+            continue;
+        }
+        let mut white = DISPLAYCONFIG_SDR_WHITE_LEVEL {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
+                size: std::mem::size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
+                adapterId: path.targetInfo.adapterId,
+                id: path.targetInfo.id,
+            },
+            ..Default::default()
+        };
+        if DisplayConfigGetDeviceInfo(&mut white.header) == 0 && white.SDRWhiteLevel != 0 {
+            return Some(white.SDRWhiteLevel as f32 / 1000.0);
+        }
+    }
+    None
 }
 
 // DXGI supplies sRGB BGRA. Keep its transfer curve and use limited-range
@@ -216,6 +300,13 @@ fn draw_pointer(frame: &mut [u8], width: usize, height: usize, x: isize, y: isiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdr_reference_white_normalizes_sdr_shades() {
+        assert_eq!(linear_to_srgb(positive_half(0)), 0);
+        assert_eq!(linear_to_srgb(positive_half(0x3c00) / 4.0), 137);
+        assert_eq!(linear_to_srgb(positive_half(0x4400) / 4.0), 255);
+    }
 
     #[test]
     fn preview_color_preserves_sdr_black_midgray_and_white() {
