@@ -104,8 +104,8 @@ pub(crate) fn handle(first: Value, stream: &mut TcpStream, app: &App) -> Result<
         if request["kind"] != "preview" {
             bail!("unsupported preview request");
         }
-        drop(permit);
-        return crate::screen_video::stream(stream, app, id, &key, client, server);
+        let profile = crate::screen_video::Profile::from_request(&request);
+        return crate::screen_video::stream(stream, app, id, &key, client, server, profile);
     }
 
     let mut peer = None;
