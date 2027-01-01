@@ -133,6 +133,9 @@ class ControlClient extends ChangeNotifier {
   /// Starts talking to [host] with a fresh session (seq restarts at 1).
   Future<void> connect(PairedHost host) => _connect(host);
 
+  Future<void> reconnect(PairedHost host) =>
+      _connect(host, recovery: true);
+
   Future<void> _connect(PairedHost host, {bool recovery = false, bool tryDirect = true}) async {
     _resumeProbe?.cancel();
     final sameHost = _host?.id == host.id;

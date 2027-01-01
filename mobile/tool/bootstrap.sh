@@ -63,8 +63,16 @@ if os.path.isfile(delegate):
             r'\g<0>\n\1DesktopVideoFactory.install(\2)', swift, count=1)
         if count != 1:
             raise SystemExit('Cannot locate Flutter plugin registry for desktop video')
+    if 'ConnectionActivity.install(' not in swift:
+        swift, count = re.subn(
+            r'(?m)^([ \t]*)DesktopVideoFactory\.install\(([\w.]+)\)',
+            r'\g<0>\n\1if #available(iOS 16.2, *) { ConnectionActivity.install(\2) }', swift, count=1)
+        if count != 1:
+            raise SystemExit('Cannot locate Flutter plugin registry for connection activity')
     swift += '\n\n' + header + '\n' + read(os.path.join(root, 'tool', 'TrackpadHaptics.swift'))
     swift += '\n\n' + read(os.path.join(root, 'tool', 'DesktopVideo.swift'))
+    swift += '\n\n' + read(os.path.join(root, 'tool', 'ConnectionActivityAttributes.swift'))
+    swift += '\n\n' + read(os.path.join(root, 'tool', 'ConnectionActivity.swift'))
     if swift != original:
         write(delegate, swift)
         changed.append('iOS trackpad haptics')
@@ -220,6 +228,11 @@ if os.path.isfile(plist_path):
     ]
     # The preview controls orientation explicitly, including on iPad.
     plist["UIRequiresFullScreen"] = True
+    plist["NSSupportsLiveActivities"] = True
+    url_types = list(plist.get("CFBundleURLTypes") or [])
+    if not any("stellune" in item.get("CFBundleURLSchemes", []) for item in url_types):
+        url_types.append({"CFBundleURLName": "app.airwand.connection", "CFBundleURLSchemes": ["stellune"]})
+    plist["CFBundleURLTypes"] = url_types
     if plist != before:
         with open(plist_path, "wb") as f:
             plistlib.dump(plist, f, sort_keys=False)
@@ -269,6 +282,10 @@ if changed:
 else:
     print("[airwand] platform files already up to date")
 PY
+
+if [[ "$(uname -s)" == "Darwin" ]] && [ -d ios/Runner.xcodeproj ]; then
+  ruby tool/connection_activity_target.rb "$ROOT"
+fi
 
 say "Fetching packages…"
 flutter pub get
