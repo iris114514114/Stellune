@@ -6,6 +6,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 
 import '../../net/control.dart';
@@ -50,6 +51,8 @@ class _ControlScreenState extends State<ControlScreen>
   int _enterDir = 1;
 
   int _mode = 0;
+  bool _desktopExpanded = false;
+  bool _desktopLandscape = false;
   int _pillDir = 1;
   int? _pendingDir;
   String? _activeId;
@@ -97,6 +100,7 @@ class _ControlScreenState extends State<ControlScreen>
     _ticker.dispose();
     _spectral.dispose();
     _remote.dispose();
+    if (_desktopLandscape) _setDesktopOrientation(false);
     super.dispose();
   }
 
@@ -126,6 +130,7 @@ class _ControlScreenState extends State<ControlScreen>
 
   void _onHosts() {
     final h = _s.hosts.active;
+    if (_desktopExpanded && h?.id != _activeId) _closeDesktop();
     if (h == null) {
       _s.control.disconnect();
       if (mounted) setState(() => _activeId = null);
@@ -191,6 +196,33 @@ class _ControlScreenState extends State<ControlScreen>
   }
 
   // ---------------------------------------------------------------- modes
+
+  void _expandDesktop() {
+    _s.haptics.light();
+    setState(() => _desktopExpanded = true);
+  }
+
+  void _rotateDesktop() {
+    _s.haptics.light();
+    setState(() => _desktopLandscape = !_desktopLandscape);
+    _setDesktopOrientation(_desktopLandscape);
+  }
+
+  void _closeDesktop() {
+    if (_desktopLandscape) _setDesktopOrientation(false);
+    setState(() {
+      _desktopExpanded = false;
+      _desktopLandscape = false;
+    });
+  }
+
+  void _setDesktopOrientation(bool landscape) {
+    unawaited(SystemChrome.setPreferredOrientations([
+      landscape
+          ? DeviceOrientation.landscapeRight
+          : DeviceOrientation.portraitUp,
+    ]));
+  }
 
   void _setMode(int i) {
     if (i == _mode) return;
@@ -344,6 +376,10 @@ class _ControlScreenState extends State<ControlScreen>
             spectral: _spectral,
             model: _remote,
             onSwitchHost: _switchBy,
+            desktopExpanded: _desktopExpanded,
+            onExpandDesktop: _expandDesktop,
+            onCloseDesktop: _closeDesktop,
+            onRotateDesktop: _rotateDesktop,
           ),
         );
     }
@@ -369,44 +405,57 @@ class _ControlScreenState extends State<ControlScreen>
       builder: (context, _) {
         final host = _s.hosts.active;
         final spec = _spectrumOf(host);
-        return Scaffold(
-          backgroundColor: P.bg,
-          resizeToAvoidBottomInset: _mode == 2,
-          body: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              Padding(
-                padding: EdgeInsets.only(top: pad.top),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    _topBar(host),
-                    Expanded(
-                      child: host == null
-                          ? _empty()
-                          : _entering(KeyedSubtree(
-                              key: ValueKey<String>('mode-$_mode'),
-                              child: _view(host),
-                            )),
-                    ),
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(14, 10, 14, pad.bottom + 12),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 440),
-                          child: ModeDock(
-                            index: _mode,
-                            onChanged: _setMode,
-                            spectrum: spec,
+        return PopScope(
+          canPop: !_desktopExpanded,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _desktopExpanded) _closeDesktop();
+          },
+          child: Scaffold(
+            backgroundColor: P.bg,
+            resizeToAvoidBottomInset: _mode == 2,
+            body: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    _desktopExpanded ? pad.left : 0,
+                    pad.top,
+                    _desktopExpanded ? pad.right : 0,
+                    _desktopExpanded ? pad.bottom : 0,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      if (!_desktopExpanded) _topBar(host),
+                      Expanded(
+                        child: host == null
+                            ? _empty()
+                            : _entering(KeyedSubtree(
+                                key: ValueKey<String>('mode-$_mode'),
+                                child: _view(host),
+                              )),
+                      ),
+                      if (!_desktopExpanded)
+                        Padding(
+                          padding:
+                              EdgeInsets.fromLTRB(14, 10, 14, pad.bottom + 12),
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 440),
+                              child: ModeDock(
+                                index: _mode,
+                                onChanged: _setMode,
+                                spectrum: spec,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              _toastLayer(pad),
-            ],
+                _toastLayer(pad),
+              ],
+            ),
           ),
         );
       },

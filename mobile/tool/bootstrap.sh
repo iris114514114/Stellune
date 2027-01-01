@@ -207,12 +207,18 @@ if os.path.isfile(plist_path):
         "Air mode uses motion sensors to turn your phone into a pointer."
     )
     plist["UIStatusBarStyle"] = "UIStatusBarStyleLightContent"
-    plist["UISupportedInterfaceOrientations"] = ["UIInterfaceOrientationPortrait"]
+    plist["UISupportedInterfaceOrientations"] = [
+        "UIInterfaceOrientationPortrait",
+        "UIInterfaceOrientationLandscapeLeft",
+        "UIInterfaceOrientationLandscapeRight",
+    ]
     plist["UISupportedInterfaceOrientations~ipad"] = [
         "UIInterfaceOrientationPortrait",
         "UIInterfaceOrientationPortraitUpsideDown",
+        "UIInterfaceOrientationLandscapeLeft",
+        "UIInterfaceOrientationLandscapeRight",
     ]
-    # Portrait-only on iPad requires opting out of multitasking.
+    # The preview controls orientation explicitly, including on iPad.
     plist["UIRequiresFullScreen"] = True
     if plist != before:
         with open(plist_path, "wb") as f:

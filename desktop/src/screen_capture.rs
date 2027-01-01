@@ -143,7 +143,9 @@ impl Screen {
                 };
                 let pixel = sy * stride + sx * 4;
                 let (b, g, r) = (i32::from(bgra[pixel]), i32::from(bgra[pixel + 1]), i32::from(bgra[pixel + 2]));
-                luma[y * width + x] = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16) as u8;
+                let level = (66 * r + 129 * g + 25 * b + 128) >> 8;
+                // Slightly lower preview midtones while retaining SDR black and white.
+                luma[y * width + x] = (16 + level - level * (219 - level) / 1200) as u8;
                 if x % 2 == 0 && y % 2 == 0 {
                     let offset = (y / 2) * width + x;
                     chroma[offset] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128) as u8;

@@ -205,8 +205,8 @@ if (Test-Path $plistPath) {
 
   $dirty = (Set-PlistNode $doc $dict 'NSMotionUsageDescription' (New-PlistString $doc 'Air mode uses motion sensors to turn your phone into a pointer.')) -or $dirty
   $dirty = (Set-PlistNode $doc $dict 'UIStatusBarStyle' (New-PlistString $doc 'UIStatusBarStyleLightContent')) -or $dirty
-  $dirty = (Set-PlistNode $doc $dict 'UISupportedInterfaceOrientations' (New-PlistArray $doc @('UIInterfaceOrientationPortrait'))) -or $dirty
-  $dirty = (Set-PlistNode $doc $dict 'UISupportedInterfaceOrientations~ipad' (New-PlistArray $doc @('UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown'))) -or $dirty
+  $dirty = (Set-PlistNode $doc $dict 'UISupportedInterfaceOrientations' (New-PlistArray $doc @('UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'))) -or $dirty
+  $dirty = (Set-PlistNode $doc $dict 'UISupportedInterfaceOrientations~ipad' (New-PlistArray $doc @('UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'))) -or $dirty
   $dirty = (Set-PlistNode $doc $dict 'UIRequiresFullScreen' ($doc.CreateElement('true'))) -or $dirty
 
   if ($dirty) { Save-Plist $doc $plistPath; $Changed.Add($plistPath) }

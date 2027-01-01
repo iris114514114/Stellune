@@ -29,6 +29,10 @@ class TrackpadView extends StatefulWidget {
     required this.spectral,
     required this.model,
     required this.onSwitchHost,
+    this.desktopExpanded = false,
+    this.onExpandDesktop,
+    this.onCloseDesktop,
+    this.onRotateDesktop,
   });
 
   final PairedHost host;
@@ -41,6 +45,10 @@ class TrackpadView extends StatefulWidget {
 
   /// +1 next host, -1 previous (three-finger swipe or the card chevrons).
   final ValueChanged<int> onSwitchHost;
+  final bool desktopExpanded;
+  final VoidCallback? onExpandDesktop;
+  final VoidCallback? onCloseDesktop;
+  final VoidCallback? onRotateDesktop;
 
   @override
   State<TrackpadView> createState() => _TrackpadViewState();
@@ -66,6 +74,7 @@ class _TrackpadViewState extends State<TrackpadView>
   late AirWandServices _s;
   TrackpadEngine? _engine;
   late final Ticker _ticker;
+  final _videoKey = GlobalKey();
   Duration _last = Duration.zero;
   Duration _elapsed = Duration.zero;
 
@@ -377,22 +386,70 @@ class _TrackpadViewState extends State<TrackpadView>
   @override
   Widget build(BuildContext context) {
     final spec = P.spectrumForHost(widget.host);
+    final expanded = widget.desktopExpanded;
+    final horizontal =
+        expanded && MediaQuery.orientationOf(context) == Orientation.landscape;
+    final preview = RemotePreview(
+      model: widget.model,
+      host: widget.host,
+      index: widget.hostIndex,
+      count: widget.hostCount,
+      spectrum: spec,
+      onStep: widget.onSwitchHost,
+      deviceId: _s.control.deviceId,
+      videoKey: _videoKey,
+      expanded: expanded,
+      onExpand: expanded ? null : widget.onExpandDesktop,
+    );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 2, 14, 0),
-      child: Column(
+      padding: EdgeInsets.fromLTRB(14, 2, 14, expanded ? 10 : 0),
+      child: Flex(
+        direction: horizontal ? Axis.horizontal : Axis.vertical,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          RemotePreview(
-            model: widget.model,
-            host: widget.host,
-            index: widget.hostIndex,
-            count: widget.hostCount,
-            spectrum: spec,
-            onStep: widget.onSwitchHost,
-            deviceId: _s.control.deviceId,
-          ),
-          const SizedBox(height: 10),
-          Expanded(child: _pad()),
+          if (expanded)
+            Expanded(
+              key: const ValueKey('desktop'),
+              flex: horizontal ? 7 : 6,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Close desktop preview',
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: widget.onCloseDesktop,
+                      ),
+                      Expanded(
+                        child: Text(
+                          widget.host.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: PT.display(15),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: horizontal
+                            ? 'Rotate to portrait'
+                            : 'Rotate to landscape',
+                        icon: const Icon(Icons.screen_rotation_outlined),
+                        onPressed: widget.onRotateDesktop,
+                      ),
+                    ],
+                  ),
+                  Expanded(child: preview),
+                ],
+              ),
+            )
+          else
+            preview,
+          const SizedBox(width: 10, height: 10),
+          Expanded(
+              key: const ValueKey('touchpad'),
+              flex: horizontal ? 3 : 4,
+              child: _pad()),
         ],
       ),
     );

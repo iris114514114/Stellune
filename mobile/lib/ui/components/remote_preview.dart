@@ -167,6 +167,9 @@ class RemotePreview extends StatelessWidget {
     required this.spectrum,
     required this.onStep,
     this.deviceId,
+    this.videoKey,
+    this.onExpand,
+    this.expanded = false,
   });
 
   final RemoteModel model;
@@ -176,11 +179,20 @@ class RemotePreview extends StatelessWidget {
   final List<Color> spectrum;
   final ValueChanged<int> onStep;
   final Uint8List? deviceId;
+  final GlobalKey? videoKey;
+  final VoidCallback? onExpand;
+  final bool expanded;
 
   static String _two(int v) => v.toString().padLeft(2, '0');
 
   @override
   Widget build(BuildContext context) {
+    if (expanded) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: ColoredBox(color: Colors.black, child: _picture()),
+      );
+    }
     return PrismGlass(
       radius: 22,
       padding: const EdgeInsets.all(9),
@@ -276,7 +288,14 @@ class RemotePreview extends StatelessWidget {
     final id = deviceId;
     return id == null
         ? placeholder
-        : DesktopVideo(host: host, deviceId: id, placeholder: placeholder);
+        : DesktopVideo(
+            key: videoKey,
+            host: host,
+            deviceId: id,
+            placeholder: placeholder,
+            expanded: expanded,
+            onExpand: onExpand,
+          );
   }
 }
 

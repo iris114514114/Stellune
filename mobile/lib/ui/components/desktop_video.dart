@@ -14,11 +14,15 @@ class DesktopVideo extends StatefulWidget {
     required this.host,
     required this.deviceId,
     required this.placeholder,
+    this.expanded = false,
+    this.onExpand,
   });
 
   final PairedHost host;
   final Uint8List deviceId;
   final Widget placeholder;
+  final bool expanded;
+  final VoidCallback? onExpand;
 
   @override
   State<DesktopVideo> createState() => _DesktopVideoState();
@@ -52,6 +56,9 @@ class _DesktopVideoState extends State<DesktopVideo>
         !listEquals(host.key, old.host.key)) {
       _stop();
     }
+    if (widget.expanded && !old.expanded && _video == null && _canPlay) {
+      _video = ScreenVideo(widget.host, widget.deviceId);
+    }
   }
 
   @override
@@ -67,12 +74,23 @@ class _DesktopVideoState extends State<DesktopVideo>
 
   void _toggle() {
     if (_video != null) {
-      setState(_stop);
-    } else if (widget.host.useBle || widget.host.address.trim().isEmpty) {
+      if (!widget.expanded) setState(_stop);
+    } else if (!_canPlay) {
       _notice('Connect over Wi-Fi or Tailscale to view the desktop.');
     } else {
       setState(() => _video = ScreenVideo(widget.host, widget.deviceId));
     }
+  }
+
+  bool get _canPlay =>
+      !widget.host.useBle && widget.host.address.trim().isNotEmpty;
+
+  void _expand() {
+    if (!_canPlay) {
+      _notice('Connect over Wi-Fi or Tailscale to view the desktop.');
+      return;
+    }
+    widget.onExpand?.call();
   }
 
   Future<void> _play(ScreenVideo video, int viewId) async {
@@ -121,11 +139,17 @@ class _DesktopVideoState extends State<DesktopVideo>
     }
     final video = _video;
     return Semantics(
-      button: true,
-      label: video == null ? 'Play desktop video' : 'Stop desktop video',
+      button: video == null || !widget.expanded,
+      label: video == null
+          ? 'Play desktop video'
+          : widget.expanded
+              ? 'Desktop video'
+              : 'Stop desktop video',
+      hint: widget.onExpand != null ? 'Touch and hold to enlarge' : null,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: _toggle,
+        onTap: video == null || !widget.expanded ? _toggle : null,
+        onLongPress: widget.onExpand == null ? null : _expand,
         child: video == null
             ? widget.placeholder
             : Stack(
