@@ -53,6 +53,7 @@ class _ControlScreenState extends State<ControlScreen>
   int _mode = 0;
   bool _desktopExpanded = false;
   bool _desktopLandscape = false;
+  bool _desktopKeyboard = false;
   int _pillDir = 1;
   int? _pendingDir;
   String? _activeId;
@@ -198,22 +199,34 @@ class _ControlScreenState extends State<ControlScreen>
   // ---------------------------------------------------------------- modes
 
   void _expandDesktop() {
-    _s.haptics.light();
+    _s.pad.openDesktopPreview();
     setState(() => _desktopExpanded = true);
   }
 
   void _rotateDesktop() {
-    _s.haptics.light();
-    setState(() => _desktopLandscape = !_desktopLandscape);
+    _s.pad.rotateDesktopPreview();
+    if (_desktopKeyboard) FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _desktopLandscape = !_desktopLandscape;
+      _desktopKeyboard = false;
+    });
     _setDesktopOrientation(_desktopLandscape);
   }
 
   void _closeDesktop() {
     if (_desktopLandscape) _setDesktopOrientation(false);
+    if (_desktopKeyboard) FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _desktopExpanded = false;
       _desktopLandscape = false;
+      _desktopKeyboard = false;
     });
+  }
+
+  void _toggleDesktopKeyboard() {
+    _s.haptics.selection();
+    if (_desktopKeyboard) FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _desktopKeyboard = !_desktopKeyboard);
   }
 
   void _setDesktopOrientation(bool landscape) {
@@ -380,6 +393,8 @@ class _ControlScreenState extends State<ControlScreen>
             onExpandDesktop: _expandDesktop,
             onCloseDesktop: _closeDesktop,
             onRotateDesktop: _rotateDesktop,
+            desktopKeyboard: _desktopKeyboard,
+            onToggleDesktopKeyboard: _toggleDesktopKeyboard,
           ),
         );
     }
@@ -412,7 +427,7 @@ class _ControlScreenState extends State<ControlScreen>
           },
           child: Scaffold(
             backgroundColor: P.bg,
-            resizeToAvoidBottomInset: _mode == 2,
+            resizeToAvoidBottomInset: _mode == 2 || _desktopKeyboard,
             body: Stack(
               fit: StackFit.expand,
               children: <Widget>[

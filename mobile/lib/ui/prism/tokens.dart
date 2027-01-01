@@ -40,6 +40,8 @@ class P {
   static const Color warn = Color(0xFFFFB547);
   static const Color bad = Color(0xFFFF4D6A);
 
+  static Color latencyColor(int ms) => ms < 30 ? ok : (ms > 100 ? bad : warn);
+
   /// Mac hosts: cobalt, violet, magenta, cyan.
   static const List<Color> spectrumMac = <Color>[
     Color(0xFF2E5CFF),

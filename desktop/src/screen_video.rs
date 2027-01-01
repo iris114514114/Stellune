@@ -65,6 +65,7 @@ pub(crate) fn stream(
     let mut capture = Screen::new(profile.bounds)?;
     let encoder = Encoder::new(capture.width as u32, capture.height as u32, profile.fps)?;
     let mut pixels = vec![0; capture.width * capture.height * 3 / 2];
+    let mut with_pointer = vec![0; pixels.len()];
     let interval = Duration::from_nanos(1_000_000_000 / u64::from(profile.fps));
     let mut frame = 0u64;
     let mut sequence = 0u64;
@@ -80,7 +81,7 @@ pub(crate) fn stream(
             continue;
         }
         first_frame_deadline = None;
-        encoder.push(&pixels, frame)?;
+        encoder.push(capture.with_pointer(&pixels, &mut with_pointer), frame)?;
         frame += 1;
         while let Some(access_unit) = encoder.next()? {
             let mut nonce = [0; 12];

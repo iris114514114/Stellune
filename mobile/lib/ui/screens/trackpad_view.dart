@@ -19,6 +19,7 @@ import '../../net/protocol.dart';
 import '../../state/scope.dart';
 import '../components/remote_preview.dart';
 import '../prism/prism.dart';
+import 'keys_view.dart';
 
 class TrackpadView extends StatefulWidget {
   const TrackpadView({
@@ -33,6 +34,8 @@ class TrackpadView extends StatefulWidget {
     this.onExpandDesktop,
     this.onCloseDesktop,
     this.onRotateDesktop,
+    this.desktopKeyboard = false,
+    this.onToggleDesktopKeyboard,
   });
 
   final PairedHost host;
@@ -49,9 +52,43 @@ class TrackpadView extends StatefulWidget {
   final VoidCallback? onExpandDesktop;
   final VoidCallback? onCloseDesktop;
   final VoidCallback? onRotateDesktop;
+  final bool desktopKeyboard;
+  final VoidCallback? onToggleDesktopKeyboard;
 
   @override
   State<TrackpadView> createState() => _TrackpadViewState();
+}
+
+class _PreviewButton extends StatelessWidget {
+  const _PreviewButton({
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: 44,
+      child: IconButton(
+        tooltip: label,
+        onPressed: onPressed,
+        icon: Icon(icon, size: 19),
+        style: IconButton.styleFrom(
+          foregroundColor: P.text,
+          disabledForegroundColor: P.text3,
+          backgroundColor: P.wellBot,
+          disabledBackgroundColor: Colors.transparent,
+          side: const BorderSide(color: P.hair),
+          shape: const CircleBorder(),
+        ),
+      ),
+    );
+  }
 }
 
 class _FingerLight {
@@ -401,56 +438,152 @@ class _TrackpadViewState extends State<TrackpadView>
       expanded: expanded,
       onExpand: expanded ? null : widget.onExpandDesktop,
     );
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 330);
     return Padding(
       padding: EdgeInsets.fromLTRB(14, 2, 14, expanded ? 10 : 0),
-      child: Flex(
-        direction: horizontal ? Axis.horizontal : Axis.vertical,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          if (expanded)
-            Expanded(
-              key: const ValueKey('desktop'),
-              flex: horizontal ? 7 : 6,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        tooltip: 'Close desktop preview',
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: widget.onCloseDesktop,
-                      ),
-                      Expanded(
-                        child: Text(
-                          widget.host.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: PT.display(15),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: horizontal
-                            ? 'Rotate to portrait'
-                            : 'Rotate to landscape',
-                        icon: const Icon(Icons.screen_rotation_outlined),
-                        onPressed: widget.onRotateDesktop,
-                      ),
-                    ],
-                  ),
-                  Expanded(child: preview),
-                ],
+      child: LayoutBuilder(builder: (context, constraints) {
+        final keyboard = expanded && !horizontal && widget.desktopKeyboard;
+        final stageHeight = constraints.maxHeight * (keyboard ? .52 : .60);
+        final stage = expanded ? _desktopStage(preview, horizontal, duration) : preview;
+        return Flex(
+          direction: horizontal ? Axis.horizontal : Axis.vertical,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (horizontal)
+              Expanded(flex: 7, child: stage)
+            else
+              AnimatedSize(
+                alignment: Alignment.topCenter,
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                child: expanded
+                    ? SizedBox(height: stageHeight, child: stage)
+                    : stage,
               ),
-            )
-          else
-            preview,
-          const SizedBox(width: 10, height: 10),
-          Expanded(
+            const SizedBox(width: 10, height: 10),
+            Expanded(
               key: const ValueKey('touchpad'),
               flex: horizontal ? 3 : 4,
-              child: _pad()),
-        ],
+              child: keyboard
+                  ? KeysView(os: widget.host.os, hostName: widget.host.name, autofocus: true)
+                  : _pad(),
+            ),
+          ],
+        );
+      }),
+    );
+  }
+
+  Widget _desktopStage(Widget preview, bool horizontal, Duration duration) {
+    final control = _s.control;
+    final accent = const Color(0xFFCCBAF2);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: .93, end: 1),
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      builder: (_, scale, child) => Transform.scale(
+        scale: scale,
+        alignment: Alignment.topLeft,
+        child: child,
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(29),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [accent.fade(.24), accent.fade(.035), accent.fade(.12)],
+          ),
+        ),
+        child: PrismGlass(
+          radius: 29,
+          padding: const EdgeInsets.all(7),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  _PreviewButton(
+                    label: 'Close desktop preview',
+                    icon: Icons.close_rounded,
+                    onPressed: widget.onCloseDesktop,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: ListenableBuilder(
+                      listenable: control,
+                      builder: (_, __) {
+                        final ms = control.isConnected
+                            ? control.latencyMs
+                            : null;
+                        final color = ms == null ? P.text2 : P.latencyColor(ms);
+                        final status = switch (control.state) {
+                          LinkState.connected =>
+                            control.route?.shortLabel ?? 'Connected',
+                          LinkState.connecting => 'Connecting',
+                          LinkState.lost => 'Disconnected',
+                          LinkState.idle => 'Idle',
+                        };
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              widget.host.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PT.display(14),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              ms == null ? status : '$status · $ms ms',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PT.mono(10).copyWith(color: color),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                  ListenableBuilder(
+                    listenable: control,
+                    builder: (_, __) => _PreviewButton(
+                      label: 'Show Windows desktop',
+                      icon: Icons.desktop_windows_outlined,
+                      onPressed: control.isConnected
+                          ? () {
+                              _s.haptics.selection();
+                              control.gesture(GestureId.showDesktop);
+                            }
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  if (!horizontal) ...[
+                    _PreviewButton(
+                      label: widget.desktopKeyboard ? 'Show touchpad' : 'Show keyboard',
+                      icon: widget.desktopKeyboard ? Icons.touch_app_outlined : Icons.keyboard_outlined,
+                      onPressed: widget.onToggleDesktopKeyboard,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  _PreviewButton(
+                    label: horizontal
+                        ? 'Rotate to portrait'
+                        : 'Rotate to landscape',
+                    icon: Icons.screen_rotation_outlined,
+                    onPressed: widget.onRotateDesktop,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 7),
+              Expanded(child: preview),
+            ],
+          ),
+        ),
       ),
     );
   }
