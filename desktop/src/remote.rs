@@ -286,8 +286,10 @@ mod tests {
             assert_eq!(protocol::open(&buffer[..n], &key).unwrap(), plain);
             server.send_to(&packet, addr).await.unwrap();
             assert_eq!(tokio::time::timeout(TIMEOUT, replies.recv()).await.unwrap().unwrap().as_ref(), &packet);
-            peer.close().await.unwrap();
-            answer_peer.close().await.unwrap();
+            // After either peer closes SCTP, the other may no longer be able
+            // to send a stream reset. The round trip above is the assertion.
+            let _ = peer.close().await;
+            let _ = answer_peer.close().await;
         });
     }
 }
