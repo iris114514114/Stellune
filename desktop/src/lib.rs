@@ -23,6 +23,8 @@ mod protocol;
 mod remote;
 #[cfg(windows)]
 mod screen_video;
+#[cfg(windows)]
+mod screen_capture;
 mod smoother;
 mod tray;
 

@@ -1,6 +1,6 @@
 //! On-demand H.264 preview for a paired device over its existing TCP endpoint.
 use std::io::Write;
-use std::mem::{size_of, ManuallyDrop};
+use std::mem::ManuallyDrop;
 use std::net::TcpStream;
 use std::ptr::null_mut;
 use std::time::{Duration, Instant};
@@ -12,13 +12,10 @@ use hkdf::Hkdf;
 use sha2::Sha256;
 use tokio::sync::Semaphore;
 use windows::core::{GUID, Interface, VARIANT};
-use windows::Win32::Foundation::{HANDLE, HWND};
-use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 
-use crate::{app::App, protocol::{DeviceId, SessionKey}};
+use crate::{app::App, protocol::{DeviceId, SessionKey}, screen_capture::Screen};
 
 const FPS: u32 = 15;
 const MAX_FRAME: usize = 512 * 1024;
@@ -40,9 +37,9 @@ pub(crate) fn stream(
     let cipher = ChaCha20Poly1305::new((&key).into());
     socket.set_write_timeout(Some(Duration::from_secs(2)))?;
     let _platform = MediaFoundation::start()?;
-    let capture = Screen::new()?;
+    let mut capture = Screen::new()?;
     let encoder = Encoder::new(capture.width as u32, capture.height as u32)?;
-    let mut pixels = vec![0; (capture.width * capture.height * 3 / 2) as usize];
+    let mut pixels = vec![0; capture.width * capture.height * 3 / 2];
     let interval = Duration::from_nanos(1_000_000_000 / u64::from(FPS));
     let mut frame = 0u64;
     let mut sequence = 0u64;
@@ -51,7 +48,10 @@ pub(crate) fn stream(
         if !app.lookup(&device).is_some_and(|(key, _)| &key == pairing_key) {
             break;
         }
-        capture.read_nv12(&mut pixels)?;
+        if !capture.read_nv12(&mut pixels)? {
+            std::thread::sleep(interval.saturating_sub(start.elapsed()));
+            continue;
+        }
         encoder.push(&pixels, frame)?;
         frame += 1;
         while let Some(access_unit) = encoder.next()? {
@@ -91,108 +91,6 @@ impl Drop for MediaFoundation {
         unsafe {
             let _ = MFShutdown();
             CoUninitialize();
-        }
-    }
-}
-
-struct Screen {
-    source: HDC,
-    target: HDC,
-    bitmap: HBITMAP,
-    original: HGDIOBJ,
-    bits: *mut std::ffi::c_void,
-    source_width: i32,
-    source_height: i32,
-    width: i32,
-    height: i32,
-}
-
-impl Screen {
-    fn new() -> Result<Self> {
-        unsafe {
-            let source_width = GetSystemMetrics(SM_CXSCREEN);
-            let source_height = GetSystemMetrics(SM_CYSCREEN);
-            ensure!(source_width > 0 && source_height > 0, "primary screen unavailable");
-            let scale = (640.0 / f64::from(source_width)).min(360.0 / f64::from(source_height)).min(1.0);
-            let mut screen = Self {
-                source: GetDC(HWND::default()),
-                target: HDC::default(),
-                bitmap: HBITMAP::default(),
-                original: HGDIOBJ::default(),
-                bits: null_mut(),
-                source_width,
-                source_height,
-                width: ((f64::from(source_width) * scale) as i32 & !1).max(16),
-                height: ((f64::from(source_height) * scale) as i32 & !1).max(16),
-            };
-            ensure!(!screen.source.is_invalid(), "desktop capture unavailable");
-            screen.target = CreateCompatibleDC(screen.source);
-            ensure!(!screen.target.is_invalid(), "creating capture device context");
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: screen.width,
-                    biHeight: -screen.height,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            screen.bitmap = CreateDIBSection(screen.target, &info, DIB_RGB_COLORS,
-                &mut screen.bits, HANDLE::default(), 0)?;
-            screen.original = SelectObject(screen.target, HGDIOBJ(screen.bitmap.0));
-            ensure!(!screen.original.is_invalid() && !screen.bits.is_null(), "selecting capture bitmap");
-            SetStretchBltMode(screen.target, HALFTONE);
-            Ok(screen)
-        }
-    }
-
-    fn read_nv12(&self, output: &mut [u8]) -> Result<()> {
-        let (width, height) = (self.width as usize, self.height as usize);
-        let rgb = unsafe {
-            ensure!(
-                GetSystemMetrics(SM_CXSCREEN) == self.source_width &&
-                GetSystemMetrics(SM_CYSCREEN) == self.source_height,
-                "desktop size changed"
-            );
-            StretchBlt(self.target, 0, 0, self.width, self.height, self.source,
-                0, 0, self.source_width, self.source_height, SRCCOPY | CAPTUREBLT).ok()?;
-            GdiFlush().ok()?;
-            std::slice::from_raw_parts(self.bits.cast::<u8>(), width * height * 4)
-        };
-        let (luma, chroma) = output.split_at_mut(width * height);
-        for (y, row) in rgb.chunks_exact(width * 4).enumerate() {
-            for (x, pixel) in row.chunks_exact(4).enumerate() {
-                let (b, g, r) = (i32::from(pixel[0]), i32::from(pixel[1]), i32::from(pixel[2]));
-                luma[y * width + x] = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16) as u8;
-                if x % 2 == 0 && y % 2 == 0 {
-                    let offset = (y / 2) * width + x;
-                    chroma[offset] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128) as u8;
-                    chroma[offset + 1] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128) as u8;
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Screen {
-    fn drop(&mut self) {
-        unsafe {
-            if !self.original.is_invalid() {
-                SelectObject(self.target, self.original);
-            }
-            if !self.bitmap.is_invalid() {
-                let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
-            }
-            if !self.target.is_invalid() {
-                let _ = DeleteDC(self.target);
-            }
-            if !self.source.is_invalid() {
-                ReleaseDC(HWND::default(), self.source);
-            }
         }
     }
 }

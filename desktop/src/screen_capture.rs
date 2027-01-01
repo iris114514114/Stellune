@@ -1,0 +1,155 @@
+//! Read the primary monitor from the DXGI desktop compositor.
+use anyhow::{bail, ensure, Context, Result};
+use windows::core::Interface;
+use windows::Win32::Foundation::{HMODULE, POINT};
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::{Common::*, *};
+use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+
+pub(crate) struct Screen {
+    duplication: IDXGIOutputDuplication,
+    context: ID3D11DeviceContext,
+    staging: ID3D11Texture2D,
+    source_width: usize,
+    source_height: usize,
+    rotation: DXGI_MODE_ROTATION,
+    ready: bool,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl Screen {
+    pub fn new() -> Result<Self> {
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+            let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+            for adapter_index in 0.. {
+                let adapter = match factory.EnumAdapters1(adapter_index) {
+                    Ok(adapter) => adapter,
+                    Err(error) if error.code() == DXGI_ERROR_NOT_FOUND => break,
+                    Err(error) => return Err(error.into()),
+                };
+                for output_index in 0.. {
+                    let output = match adapter.EnumOutputs(output_index) {
+                        Ok(output) => output,
+                        Err(error) if error.code() == DXGI_ERROR_NOT_FOUND => break,
+                        Err(error) => return Err(error.into()),
+                    };
+                    let desc = output.GetDesc()?;
+                    if desc.AttachedToDesktop.as_bool() && desc.Monitor == primary {
+                        return Self::open(&adapter, &output.cast()?);
+                    }
+                }
+            }
+        }
+        bail!("primary screen unavailable")
+    }
+
+    unsafe fn open(adapter: &IDXGIAdapter1, output: &IDXGIOutput1) -> Result<Self> {
+        let mut device = None;
+        let mut context = None;
+        D3D11CreateDevice(
+            adapter, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION,
+            Some(&mut device), None, Some(&mut context),
+        )?;
+        let device = device.context("creating desktop capture device")?;
+        let context = context.context("creating desktop capture context")?;
+        let duplication = output.DuplicateOutput(&device)?;
+        let desc = duplication.GetDesc();
+        let (width, height) = (desc.ModeDesc.Width, desc.ModeDesc.Height);
+        ensure!(width > 0 && height > 0, "invalid desktop size");
+        let mut staging = None;
+        device.CreateTexture2D(
+            &D3D11_TEXTURE2D_DESC {
+                Width: width,
+                Height: height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_STAGING,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                ..Default::default()
+            },
+            None,
+            Some(&mut staging),
+        )?;
+        let (display_width, display_height) = match desc.Rotation {
+            DXGI_MODE_ROTATION_ROTATE90 | DXGI_MODE_ROTATION_ROTATE270 => (height, width),
+            _ => (width, height),
+        };
+        let scale = (640.0 / f64::from(display_width))
+            .min(360.0 / f64::from(display_height)).min(1.0);
+        Ok(Self {
+            duplication, context, staging: staging.context("creating desktop staging texture")?,
+            source_width: width as usize,
+            source_height: height as usize,
+            rotation: desc.Rotation,
+            ready: false,
+            width: ((f64::from(display_width) * scale) as usize & !1).max(16),
+            height: ((f64::from(display_height) * scale) as usize & !1).max(16),
+        })
+    }
+
+    /// A timeout on a static desktop reuses the last image. Pointer-only
+    /// updates need no GPU readback once we have a desktop image.
+    pub fn read_nv12(&mut self, output: &mut [u8]) -> Result<bool> {
+        unsafe {
+            let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+            let mut resource = None;
+            let timeout = if self.ready { 0 } else { 60 };
+            match self.duplication.AcquireNextFrame(timeout, &mut info, &mut resource) {
+                Ok(()) => {}
+                Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(self.ready),
+                Err(error) => return Err(error.into()),
+            }
+            let changed = !self.ready || info.LastPresentTime != 0;
+            let copy = if changed {
+                resource.as_ref().context("desktop frame unavailable")
+                    .and_then(|resource| Ok(resource.cast::<ID3D11Texture2D>()?))
+                    .map(|texture| self.context.CopyResource(&self.staging, &texture))
+            } else {
+                Ok(())
+            };
+            let release = self.duplication.ReleaseFrame();
+            copy?;
+            release?;
+            if changed {
+                let mut mapping = D3D11_MAPPED_SUBRESOURCE::default();
+                self.context.Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapping))?;
+                let stride = mapping.RowPitch as usize;
+                let source = std::slice::from_raw_parts(mapping.pData.cast::<u8>(), stride * self.source_height);
+                self.convert(source, stride, output);
+                self.context.Unmap(&self.staging, 0);
+                self.ready = true;
+            }
+            Ok(self.ready)
+        }
+    }
+
+    fn convert(&self, bgra: &[u8], stride: usize, output: &mut [u8]) {
+        let (width, height) = (self.width, self.height);
+        let (source_width, source_height) = (self.source_width, self.source_height);
+        let (luma, chroma) = output.split_at_mut(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let (sx, sy) = match self.rotation {
+                    DXGI_MODE_ROTATION_ROTATE90 => (y * source_width / height, source_height - 1 - x * source_height / width),
+                    DXGI_MODE_ROTATION_ROTATE180 => (source_width - 1 - x * source_width / width, source_height - 1 - y * source_height / height),
+                    DXGI_MODE_ROTATION_ROTATE270 => (source_width - 1 - y * source_width / height, x * source_height / width),
+                    _ => (x * source_width / width, y * source_height / height),
+                };
+                let pixel = sy * stride + sx * 4;
+                let (b, g, r) = (i32::from(bgra[pixel]), i32::from(bgra[pixel + 1]), i32::from(bgra[pixel + 2]));
+                luma[y * width + x] = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16) as u8;
+                if x % 2 == 0 && y % 2 == 0 {
+                    let offset = (y / 2) * width + x;
+                    chroma[offset] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128) as u8;
+                    chroma[offset + 1] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128) as u8;
+                }
+            }
+        }
+    }
+}
