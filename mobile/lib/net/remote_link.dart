@@ -79,14 +79,16 @@ class RemoteSignaling {
       for (var end = 0; end < chunk.length; end++) {
         if (chunk[end] != 10) continue;
         buffer.add(Uint8List.sublistView(chunk, start, end));
-        if (buffer.length > 32768)
+        if (buffer.length > 32768) {
           throw const FormatException('Remote frame too large');
+        }
         yield utf8.decode(buffer.takeBytes());
         start = end + 1;
       }
       buffer.add(Uint8List.sublistView(chunk, start));
-      if (buffer.length > 32768)
+      if (buffer.length > 32768) {
         throw const FormatException('Remote frame too large');
+      }
     }
   }
 
@@ -185,8 +187,9 @@ class DirectControlLink {
 
   Future<void> send(Uint8List bytes) async {
     final channel = _channel;
-    if (_closed || channel?.state != RTCDataChannelState.RTCDataChannelOpen)
+    if (_closed || channel?.state != RTCDataChannelState.RTCDataChannelOpen) {
       return;
+    }
     await channel!.send(RTCDataChannelMessage.fromBinary(bytes));
   }
 
