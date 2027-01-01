@@ -169,7 +169,7 @@ class ControlClient extends ChangeNotifier {
         try {
           await direct.open((bytes) {
             if (_direct == direct && _directReady) _onPacket(bytes);
-          }).timeout(const Duration(seconds: 5));
+          }).timeout(const Duration(seconds: 20));
           if (_direct != direct || _session != session || _disposed || _suspended) return;
           _directReady = true;
           _route = ControlRoute.peerToPeer;

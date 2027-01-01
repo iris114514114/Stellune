@@ -33,7 +33,10 @@ class RemoteSignaling {
   static final _context = utf8.encode('stellune/remote/v1\u0000');
   static const _timeout = Duration(seconds: 3);
 
-  Future<Map<String, dynamic>> request(Map<String, String> request) async {
+  Future<Map<String, dynamic>> request(
+    Map<String, String> request, {
+    Duration responseTimeout = _timeout,
+  }) async {
     final socket = await Socket.connect(address, port, timeout: _timeout);
     final frames = StreamIterator<String>(_frames(socket));
     try {
@@ -52,7 +55,7 @@ class RemoteSignaling {
       socket
           .writeln(jsonEncode({'body': body, 'mac': base64Encode(mac.bytes)}));
 
-      final response = await _next(frames);
+      final response = await _next(frames, timeout: responseTimeout);
       final responseBody = response['body'] as String;
       final received = Mac(base64Decode(response['mac'] as String));
       if (received != await _sign(2, client, server, responseBody)) {
@@ -93,8 +96,10 @@ class RemoteSignaling {
   }
 
   static Future<Map<String, dynamic>> _next(
-      StreamIterator<String> frames) async {
-    if (!await frames.moveNext().timeout(_timeout)) {
+    StreamIterator<String> frames, {
+    Duration timeout = _timeout,
+  }) async {
+    if (!await frames.moveNext().timeout(timeout)) {
       throw const FormatException('Remote connection closed');
     }
     return jsonDecode(frames.current) as Map<String, dynamic>;
@@ -105,6 +110,11 @@ class RemoteSignaling {
 /// existing Stellune datagrams travel unchanged over the binary data channel.
 class DirectControlLink {
   DirectControlLink(this._signal);
+
+  static const _platformTimeout = Duration(seconds: 3);
+  static const _gatherTimeout = Duration(seconds: 3);
+  static const _answerTimeout = Duration(seconds: 6);
+  static const _iceCheckTimeout = Duration(seconds: 6);
   final RemoteSignaling _signal;
   RTCPeerConnection? _peer;
   RTCDataChannel? _channel;
@@ -154,23 +164,30 @@ class DirectControlLink {
       if (!_closed && message.isBinary) onPacket(message.binary);
     };
 
-    await peer.setLocalDescription(await peer.createOffer());
-    await Future.any<void>([
-      gathered.future,
-      Future<void>.delayed(const Duration(milliseconds: 1300)),
-    ]);
+    final proposal = await peer.createOffer().timeout(_platformTimeout);
+    await peer.setLocalDescription(proposal).timeout(_platformTimeout);
+    await gathered.future.timeout(_gatherTimeout, onTimeout: () {});
     if (_closed) throw StateError('Direct link closed');
-    final local = await peer.getLocalDescription();
+    final local = await peer.getLocalDescription().timeout(_platformTimeout);
     final offer = local?.sdp;
     if (offer == null) throw StateError('Missing direct offer');
-    final answer =
-        await _signal.request({'kind': 'offer', 'sdp': _directSdp(offer)});
-    if (_closed) throw StateError('Direct link closed');
-    await peer.setRemoteDescription(
-      RTCSessionDescription(_directSdp(answer['sdp'] as String), 'answer'),
+    final answer = await _signal.request(
+      {'kind': 'offer', 'sdp': _directSdp(offer)},
+      responseTimeout: _answerTimeout,
     );
+    if (_closed) throw StateError('Direct link closed');
+    await peer
+        .setRemoteDescription(
+          RTCSessionDescription(_directSdp(answer['sdp'] as String), 'answer'),
+        )
+        .timeout(_platformTimeout);
+    // Let ICE check the candidate pairs after both descriptions are in place.
+    // STUN discovery and signaling have separate deadlines.
     if (channel.state != RTCDataChannelState.RTCDataChannelOpen &&
-        !await _opened.future) {
+        !await _opened.future.timeout(
+          _iceCheckTimeout,
+          onTimeout: () => throw TimeoutException('WebRTC ICE connectivity'),
+        )) {
       throw StateError('Direct channel closed');
     }
   }
