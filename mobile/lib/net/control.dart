@@ -69,8 +69,13 @@ class ControlClient extends ChangeNotifier {
   InternetAddress? _target;
   SecretKey? _key;
   int _session = 0;
+  int _lastMediaReply = 0;
+  bool? _mediaPlaying;
+  int? _lastMediaSample;
   int _seq = 0;
   bool _suspended = false;
+  bool _networkBackgrounded = false;
+  Timer? _resumeProbe;
   bool _disposed = false;
 
   Timer? _pingTimer;
@@ -113,6 +118,12 @@ class ControlClient extends ChangeNotifier {
 
   /// Last measured round trip in ms (null until the first PONG).
   int? get latencyMs => _latencyMs;
+  bool? get mediaPlaying {
+    final sampled = _lastMediaSample;
+    if (!isConnected || sampled == null ||
+        _clock.elapsedMicroseconds - sampled > 3000000) return null;
+    return _mediaPlaying;
+  }
 
   /// Round-trip latency in ms, one value per PONG.
   Stream<int> get latency => _latency.stream;
@@ -123,6 +134,7 @@ class ControlClient extends ChangeNotifier {
   Future<void> connect(PairedHost host) => _connect(host);
 
   Future<void> _connect(PairedHost host, {bool recovery = false, bool tryDirect = true}) async {
+    _resumeProbe?.cancel();
     final sameHost = _host?.id == host.id;
     if (!recovery && sameHost && _sameEndpoint(host) && isConnected &&
         identical(_host?.key, host.key)) {
@@ -143,6 +155,8 @@ class ControlClient extends ChangeNotifier {
     _key = SecretKey(List<int>.of(host.key));
     _target = null;
     _session = randomU32();
+    _lastMediaReply = 0;
+    _lastMediaSample = null;
     _seq = 0;
     _pingSentUs.clear();
     _lastMoveUs = -1000000;
@@ -304,7 +318,16 @@ class ControlClient extends ChangeNotifier {
           : _host!.address == h.address && _host!.port == h.port);
 
   /// Stops sending and says BYE (app backgrounded / control screen closed).
-  void suspend() {
+  void suspend({bool keepNetwork = false}) {
+    _resumeProbe?.cancel();
+    if (keepNetwork && _host?.useBle == false && !_suspended) {
+      if (!_networkBackgrounded) {
+        _networkBackgrounded = true;
+        _sendBye();
+      }
+      return;
+    }
+    _networkBackgrounded = false;
     if (_suspended) return;
     _suspended = true;
     _stopPinging();
@@ -315,8 +338,28 @@ class ControlClient extends ChangeNotifier {
     _setState(LinkState.idle);
   }
 
-  /// Resumes after [suspend] with a fresh session.
+  /// Probes a retained network route immediately or reconnects a suspended link.
   void resume() {
+    if (_networkBackgrounded) {
+      _networkBackgrounded = false;
+      final host = _host;
+      if (host == null || host.useBle) return;
+      final session = _session;
+      final started = _clock.elapsedMicroseconds;
+      _pingSentUs.clear();
+      _startPinging();
+      _resumeProbe = Timer(const Duration(milliseconds: 750), () {
+        if (_session != session || _networkBackgrounded || _disposed ||
+            (_lastPongUs ?? -1) >= started) return;
+        if (_directReady || _target == null) {
+          unawaited(_connect(host, recovery: true, tryDirect: false));
+        } else {
+          _retireSocket();
+          _ping();
+        }
+      });
+      return;
+    }
     if (!_suspended) return;
     _suspended = false;
     if (_host == null) return;
@@ -325,6 +368,8 @@ class ControlClient extends ChangeNotifier {
 
   /// Leaves the current host entirely.
   void disconnect() {
+    _resumeProbe?.cancel();
+    _networkBackgrounded = false;
     _stopPinging();
     _sendBye();
     _closeBle();
@@ -394,6 +439,10 @@ class ControlClient extends ChangeNotifier {
   void media(int id) {
     _flushMotion();
     _send(MsgType.media, Payload.media(id));
+  }
+
+  void requestMediaStatus() {
+    if (isConnected && _host?.isMac == false) _send(MsgType.mediaQuery);
   }
 
   // ------------------------------------------------------------ internals
@@ -494,6 +543,10 @@ class ControlClient extends ChangeNotifier {
     _pingTicks = 0;
     _ping();
     _pingTimer = Timer.periodic(Proto.pingInterval, (_) {
+      if (_networkBackgrounded) {
+        _ping();
+        return;
+      }
       _pingTicks++;
       _checkLiveness();
       final host = _host;
@@ -665,8 +718,24 @@ class ControlClient extends ChangeNotifier {
       key: key,
       expectDeviceId: deviceId,
     );
-    if (packet == null || packet.type != MsgType.pong) return;
+    if (packet == null) return;
     if (_host?.id != host.id || session != _session || _suspended || _disposed) return;
+    if (packet.type == MsgType.mediaStatus) {
+      if (packet.payload.length != 9) return;
+      final data = ByteData.sublistView(packet.payload);
+      final echo = data.getUint32(4);
+      if (data.getUint32(0) != session || echo <= _lastMediaReply || echo > _seq) return;
+      _lastMediaReply = echo;
+      _lastMediaSample = _clock.elapsedMicroseconds;
+      _mediaPlaying = switch (data.getUint8(8)) {
+        1 => false,
+        2 => true,
+        _ => null,
+      };
+      _notify();
+      return;
+    }
+    if (packet.type != MsgType.pong) return;
     final pong = Pong.parse(packet.payload);
     if (pong == null) return;
     final now = _clock.elapsedMicroseconds;
@@ -736,6 +805,7 @@ class ControlClient extends ChangeNotifier {
 
   @override
   void dispose() {
+    _resumeProbe?.cancel();
     _stopPinging();
     _sendBye();
     _closeBle();

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../net/control.dart';
 import '../../net/protocol.dart';
 import '../../state/scope.dart';
 import '../prism/prism.dart';
@@ -38,11 +39,46 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
   int _slides = 0;
   int _flash = 0;
   Timer? _flashT;
+  Timer? _mediaPoll;
+  ControlClient? _control;
+  bool? _reportedPlaying;
 
   AirWandServices get _s => AirWandScope.of(context);
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final control = _s.control;
+    if (identical(control, _control)) return;
+    _control?.removeListener(_syncPlayback);
+    _control = control..addListener(_syncPlayback);
+    _mediaPoll?.cancel();
+    control.requestMediaStatus();
+    _mediaPoll = Timer.periodic(const Duration(milliseconds: 850), (_) {
+      control.requestMediaStatus();
+      _syncPlayback();
+    });
+  }
+
+  void _syncPlayback() {
+    final playing = _control?.mediaPlaying;
+    if (!mounted || playing == _reportedPlaying) return;
+    setState(() {
+      _reportedPlaying = playing;
+      if (playing != null && playing != _playing) {
+        _playing = playing;
+        _pp.forward(from: 0);
+      } else if (playing == null && _control?.host?.isMac == false && _playing) {
+        _playing = false;
+        _pp.forward(from: 0);
+      }
+    });
+  }
+
+  @override
   void dispose() {
+    _mediaPoll?.cancel();
+    _control?.removeListener(_syncPlayback);
     _pp.dispose();
     _breath.dispose();
     _flashT?.cancel();
@@ -56,9 +92,12 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
     setState(() {
       switch (id) {
         case MediaId.playPause:
-          _playing = !_playing;
-          _pp.forward(from: 0);
-          _status = _playing ? 'Play' : 'Pause';
+          if (s.control.host?.isMac == true) {
+            _playing = !_playing;
+            _pp.forward(from: 0);
+          }
+          _status = 'Play / pause';
+          s.control.requestMediaStatus();
         case MediaId.next:
           _status = 'Next track';
         case MediaId.previous:
@@ -123,7 +162,7 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(_playing ? 'Playing' : 'Now playing',
+                    Text(_playing ? 'Playing' : (_reportedPlaying == false ? 'Paused' : 'System media'),
                         style: uiText(21, weight: FontWeight.w700, tracking: -0.03)),
                     const SizedBox(height: 4),
                     Text('System media · on ${host?.name ?? 'your computer'}',

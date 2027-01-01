@@ -10,6 +10,7 @@ $refs = @(
   "$metadata\Windows.Devices.winmd"
   "$metadata\Windows.Storage.winmd"
   "$metadata\Windows.Networking.winmd"
+  "$metadata\Windows.Media.winmd"
 ) | ForEach-Object { "/reference:$_" }
 [IO.Directory]::CreateDirectory((Split-Path -Parent $Output)) | Out-Null
 & "$runtime\csc.exe" /nologo /codepage:65001 /target:winexe "/win32icon:$PSScriptRoot\..\airwand.ico" /optimize+ /platform:x64 "/out:$Output" $refs "$PSScriptRoot\AirWandBLE.cs"

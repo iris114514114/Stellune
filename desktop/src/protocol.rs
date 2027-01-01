@@ -70,6 +70,8 @@ pub mod msg_type {
     pub const PING: u8 = 0x0A;
     pub const PONG: u8 = 0x0B;
     pub const BYE: u8 = 0x0C;
+    pub const MEDIA_QUERY: u8 = 0x0D;
+    pub const MEDIA_STATUS: u8 = 0x0E;
 }
 
 /// KEY modifier bitmask.
@@ -103,6 +105,8 @@ pub enum Message {
     CursorPong { echo_seq: u32, os: u8, client_session: u32, monitor: [u32; 7] },
     Pong { echo_seq: u32, os: u8, preview: Option<[u32; 5]> },
     Bye,
+    MediaQuery,
+    MediaStatus { client_session: u32, echo_seq: u32, status: u8 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -171,6 +175,8 @@ impl Message {
             Message::Ping | Message::WatchCursor => PING,
             Message::Pong { .. } | Message::CursorPong { .. } => PONG,
             Message::Bye => BYE,
+            Message::MediaQuery => MEDIA_QUERY,
+            Message::MediaStatus { .. } => MEDIA_STATUS,
         }
     }
 
@@ -220,7 +226,12 @@ impl Message {
                 }
                 out.extend_from_slice(&client_session.to_be_bytes());
             }
-            Message::Ping | Message::Bye => {}
+            Message::MediaStatus { client_session, echo_seq, status } => {
+                out.extend_from_slice(&client_session.to_be_bytes());
+                out.extend_from_slice(&echo_seq.to_be_bytes());
+                out.push(*status);
+            }
+            Message::Ping | Message::Bye | Message::MediaQuery => {}
         }
     }
 
@@ -285,6 +296,12 @@ impl Message {
                 Message::Pong { echo_seq: u32_at(p, 0), os: p[4], preview }
             }
             BYE => Message::Bye,
+            MEDIA_QUERY => Message::MediaQuery,
+            MEDIA_STATUS => {
+                need(9)?;
+                if p[8] > 2 { return Err(PacketError::BadPayload(ty)); }
+                Message::MediaStatus { client_session: u32_at(p, 0), echo_seq: u32_at(p, 4), status: p[8] }
+            }
             other => return Err(PacketError::UnknownType(other)),
         })
     }
