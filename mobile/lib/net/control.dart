@@ -23,8 +23,23 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'ble.dart';
 import 'hosts.dart';
 import 'protocol.dart';
+import 'remote_link.dart';
 
 enum LinkState { idle, connecting, connected, lost }
+
+enum ControlRoute {
+  bluetooth('Bluetooth', 'BLE'),
+  network('Wi-Fi', 'WI-FI'),
+  checking('Trying peer-to-peer', 'P2P…'),
+  peerToPeer('Peer-to-peer', 'P2P'),
+  tailscale('Tailscale', 'TAILSCALE'),
+  tailscaleDirect('Tailscale direct', 'DIRECT'),
+  tailscaleRelay('Tailscale relay', 'RELAY');
+
+  const ControlRoute(this.label, this.shortLabel);
+  final String label;
+  final String shortLabel;
+}
 
 class ControlClient extends ChangeNotifier {
   ControlClient({required this.deviceId, BleLink Function(String)? createBle})
@@ -38,6 +53,14 @@ class ControlClient extends ChangeNotifier {
 
   RawDatagramSocket? _socket;
   BleLink? _ble;
+  DirectControlLink? _direct;
+  bool _directReady = false;
+  bool _retriedDirect = false;
+  RemoteSignaling? _remote;
+  bool _checkingRoute = false;
+  int _nextRouteCheckUs = 0;
+  ControlRoute? _route;
+  String? _relayRegion;
   bool _bleReady = false;
   Timer? _retry;
   StreamSubscription<RawSocketEvent>? _socketSub;
@@ -85,6 +108,8 @@ class ControlClient extends ChangeNotifier {
   PairedHost? get host => _host;
   LinkState get state => _state;
   bool get isConnected => _state == LinkState.connected;
+  ControlRoute? get route => _route;
+  String? get relayRegion => _relayRegion;
 
   /// Last measured round trip in ms (null until the first PONG).
   int? get latencyMs => _latencyMs;
@@ -95,9 +120,12 @@ class ControlClient extends ChangeNotifier {
   // ------------------------------------------------------------ lifecycle
 
   /// Starts talking to [host] with a fresh session (seq restarts at 1).
-  Future<void> connect(PairedHost host) async {
+  Future<void> connect(PairedHost host) => _connect(host);
+
+  Future<void> _connect(PairedHost host, {bool recovery = false, bool tryDirect = true}) async {
     final sameHost = _host?.id == host.id;
-    if (sameHost && _sameEndpoint(host) && isConnected && identical(_host?.key, host.key)) {
+    if (!recovery && sameHost && _sameEndpoint(host) && isConnected &&
+        identical(_host?.key, host.key)) {
       _host = host;
       return;
     }
@@ -106,7 +134,11 @@ class ControlClient extends ChangeNotifier {
     }
     _stopPinging();
     _closeBle();
+    _closeDirect();
     _retireSocket();
+    _retriedDirect = recovery;
+    _route = host.useBle ? ControlRoute.bluetooth : ControlRoute.network;
+    _relayRegion = null;
     _host = host;
     _key = SecretKey(List<int>.of(host.key));
     _target = null;
@@ -127,8 +159,82 @@ class ControlClient extends ChangeNotifier {
     }
     final target = await _resolve(host.address);
     if (_session != session || _host == null || _disposed) return;
+    if (_suspended) return;
+    if (target != null && !host.isMac && isTailscaleAddress(target)) {
+      final remote = _remote = RemoteSignaling(target, host.port, deviceId, _key!);
+      if (tryDirect) {
+        _route = ControlRoute.checking;
+        _notify();
+        final direct = _direct = DirectControlLink(remote);
+        try {
+          await direct.open((bytes) {
+            if (_direct == direct && _directReady) _onPacket(bytes);
+          }).timeout(const Duration(seconds: 5));
+          if (_direct != direct || _session != session || _disposed || _suspended) return;
+          _directReady = true;
+          _route = ControlRoute.peerToPeer;
+        } catch (e) {
+          if (_direct != direct || _session != session || _disposed || _suspended) return;
+          _direct = null;
+          _disposeDirect(direct);
+          debugPrint('Stellune direct link unavailable: ${e.runtimeType}');
+        }
+      }
+      if (!_directReady) _route = ControlRoute.tailscale;
+      _notify();
+    }
     _target = target;
-    if (!_suspended) _startPinging();
+    _startPinging();
+  }
+
+  void _disposeDirect(DirectControlLink link) {
+    unawaited(link.close().catchError((Object error) {
+      debugPrint('Stellune direct link close: ${error.runtimeType}');
+    }));
+  }
+
+  void _closeDirect() {
+    final direct = _direct;
+    final wasReady = _directReady;
+    _direct = null;
+    _directReady = false;
+    _remote = null;
+    _checkingRoute = false;
+    _nextRouteCheckUs = 0;
+    if (direct == null) return;
+    if (wasReady) {
+      _chain = _chain.then((_) => _disposeDirect(direct));
+    } else {
+      _disposeDirect(direct);
+    }
+  }
+
+  Future<void> _refreshRemoteRoute() async {
+    final remote = _remote;
+    final now = _clock.elapsedMicroseconds;
+    if (remote == null || _directReady || _checkingRoute || now < _nextRouteCheckUs) return;
+    _checkingRoute = true;
+    _nextRouteCheckUs = now + 5000000;
+    try {
+      final status = await remote.request({'kind': 'route'});
+      if (_remote != remote || _directReady || _disposed || _suspended) return;
+      _route = switch (status['path']) {
+        'direct' => ControlRoute.tailscaleDirect,
+        'derp' || 'peer-relay' => ControlRoute.tailscaleRelay,
+        _ => ControlRoute.tailscale,
+      };
+      final region = status['region'];
+      _relayRegion = region is String ? region : null;
+      _notify();
+    } catch (_) {
+      if (_remote != remote || _disposed || _suspended) return;
+      _route = ControlRoute.tailscale;
+      _relayRegion = null;
+      _nextRouteCheckUs = now + 15000000;
+      _notify();
+    } finally {
+      if (_remote == remote) _checkingRoute = false;
+    }
   }
 
   Future<void> _connectBle(String id) async {
@@ -204,6 +310,7 @@ class ControlClient extends ChangeNotifier {
     _stopPinging();
     _sendBye();
     _closeBle();
+    _closeDirect();
     _retireSocket();
     _setState(LinkState.idle);
   }
@@ -221,8 +328,11 @@ class ControlClient extends ChangeNotifier {
     _stopPinging();
     _sendBye();
     _closeBle();
+    _closeDirect();
     _retireSocket();
     _host = null;
+    _route = null;
+    _relayRegion = null;
     _key = null;
     _target = null;
     _setState(LinkState.idle);
@@ -386,6 +496,12 @@ class ControlClient extends ChangeNotifier {
     _pingTimer = Timer.periodic(Proto.pingInterval, (_) {
       _pingTicks++;
       _checkLiveness();
+      final host = _host;
+      if (_state == LinkState.lost && _directReady && host != null) {
+        unawaited(_connect(host, recovery: true,
+            tryDirect: _lastPongUs != null && !_retriedDirect));
+        return;
+      }
       if (_state == LinkState.lost && _host?.useBle == false &&
           _pingTicks % 5 == 0) {
         _retireSocket();
@@ -445,6 +561,7 @@ class ControlClient extends ChangeNotifier {
     final target = _target;
     final host = _host;
     final link = _ble;
+    final direct = _directReady ? _direct : null;
     if (key == null || host == null || _disposed ||
         (host.useBle ? !_bleReady || link == null : target == null)) {
       return null;
@@ -465,6 +582,8 @@ class ControlClient extends ChangeNotifier {
         );
         if (link != null) {
           await link.send(packet).timeout(const Duration(seconds: 2));
+        } else if (direct != null) {
+          await direct.send(packet).timeout(const Duration(milliseconds: 300));
         } else {
           final socket = await _ensureSocket();
           if (socket == null) return;
@@ -529,7 +648,10 @@ class ControlClient extends ChangeNotifier {
     while (true) {
       final d = s.receive();
       if (d == null) break;
-      if (_host?.useBle == false) _onPacket(d.data);
+      if (_host?.useBle == false && !_directReady &&
+          d.address == _target && d.port == _host?.port) {
+        _onPacket(d.data);
+      }
     }
   }
 
@@ -578,6 +700,7 @@ class ControlClient extends ChangeNotifier {
     final ms = ((now - sent) / 1000).round();
     _latencyMs = ms;
     if (!_latency.isClosed) _latency.add(ms);
+    unawaited(_refreshRemoteRoute());
     if (pong.os != host.os) onHostOs?.call(host.id, pong.os);
     if (_state != LinkState.connected) {
       _setState(LinkState.connected);
@@ -616,6 +739,7 @@ class ControlClient extends ChangeNotifier {
     _stopPinging();
     _sendBye();
     _closeBle();
+    _closeDirect();
     _flushTimer?.cancel();
     _disposed = true;
     _retireSocket();

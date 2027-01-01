@@ -35,6 +35,8 @@
 3. 在 iPhone 打开 Tailscale 连接，然后在星汐切换到 **Wi-Fi**，点 **Enter IP manually**，输入电脑的 Tailscale IPv4 地址并点 **Connect**。如果弹出配对请求，在电脑上核对配对码并允许。
 4. 验证时可以关闭 iPhone 的 Wi-Fi，用蜂窝数据试一下移动鼠标、点击和输入文字。
 
+两端升级后，使用 Windows 的 Tailscale IP 连接时，星汐会先尝试 WebRTC 点对点直连。直连超时后自动切回 Tailscale，由 Tailscale 选择可用线路。点击控制界面顶部的延迟区域，可以查看连接方式、往返延迟和可读取的中继地区。
+
 如果连接失败，先确认两台设备都在 Tailscale 中在线，再检查 Windows 防火墙是否允许从 Tailscale 接口访问星汐的 TCP 和 UDP `47821`。TCP 用于配对，UDP 用于控制。
 
 如果操控延迟偏高，在 Windows 运行 `tailscale ping <iPhone 的 Tailscale IP>`。输出里的 `via DERP` 表示经中继转发。如果多次探测仍走中继，可以让其中一端换一条网络，再测试能否直连。[Tailscale 连接类型说明](https://tailscale.com/kb/1257/connection-types)

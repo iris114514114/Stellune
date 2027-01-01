@@ -137,7 +137,12 @@ fn handle(mut stream: TcpStream, app: &App) -> Result<()> {
     if line.trim().is_empty() {
         bail!("connection closed before hello");
     }
-    let hello: DeviceHello = serde_json::from_str(line.trim()).context("parsing hello")?;
+    let frame: serde_json::Value = serde_json::from_str(line.trim()).context("parsing hello")?;
+    #[cfg(windows)]
+    if frame["t"] == "stellune-remote" {
+        return crate::remote::handle(frame, &mut stream, app);
+    }
+    let hello: DeviceHello = serde_json::from_value(frame).context("parsing hello")?;
     if hello.t != "hello" {
         bail!("expected hello, got {:?}", hello.t);
     }

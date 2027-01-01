@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 
+import '../../net/control.dart';
 import '../../net/discovery.dart';
 import '../../net/hosts.dart';
 import '../../state/scope.dart';
@@ -235,6 +236,69 @@ class _ControlScreenState extends State<ControlScreen>
     showHostSwitcher(context);
   }
 
+  void _openNetworkDetails() {
+    _s.haptics.light();
+    final control = _s.control;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: P.bg,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (_) => ListenableBuilder(
+        listenable: control,
+        builder: (context, _) {
+          final host = control.host;
+          final status = switch (control.state) {
+            LinkState.idle => 'Idle',
+            LinkState.connecting => 'Connecting',
+            LinkState.connected => 'Connected',
+            LinkState.lost => 'Connection lost',
+          };
+          final latency = control.isConnected ? control.latencyMs : null;
+          final region = control.relayRegion;
+          final details = <(String, String)>[
+            ('Computer', host?.name ?? '—'),
+            ('Status', status),
+            ('Connection', control.route?.label ?? '—'),
+            ('Round-trip time', latency == null ? '—' : '$latency ms'),
+            if (region != null) ('Relay region', region.toUpperCase()),
+          ];
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Network details', style: PT.display(24)),
+                  const SizedBox(height: 12),
+                  for (final (label, value) in details)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 7),
+                      child: Row(
+                        children: [
+                          Text(label, style: PT.body.copyWith(color: P.text2)),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Text(
+                              value,
+                              textAlign: TextAlign.end,
+                              style: PT.body.copyWith(color: P.text),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _openDiscovery() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -369,6 +433,8 @@ class _ControlScreenState extends State<ControlScreen>
                     host: host,
                     state: _s.control.state,
                     latencyMs: _s.control.latencyMs,
+                    route: _s.control.route,
+                    onNetworkTap: host == null ? null : _openNetworkDetails,
                     direction: _pillDir,
                     activity: _remote.activity,
                     onTap: host == null ? _openDiscovery : _openSwitcher,

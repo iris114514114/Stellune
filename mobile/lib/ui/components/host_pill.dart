@@ -20,6 +20,8 @@ class HostPill extends StatelessWidget {
     required this.state,
     required this.latencyMs,
     required this.onTap,
+    this.route,
+    this.onNetworkTap,
     this.direction = 1,
     this.activity = 0,
   });
@@ -28,6 +30,8 @@ class HostPill extends StatelessWidget {
   final LinkState state;
   final int? latencyMs;
   final VoidCallback onTap;
+  final ControlRoute? route;
+  final VoidCallback? onNetworkTap;
 
   /// Direction of the last switch (+1 next, -1 previous) for the name swap.
   final int direction;
@@ -49,9 +53,11 @@ class HostPill extends StatelessWidget {
     switch (state) {
       case LinkState.connected:
         final ms = latencyMs;
-        return ms == null ? '— MS' : '$ms MS';
+        final latency = ms == null ? '— MS' : '$ms MS';
+        final label = route?.shortLabel;
+        return label == null ? latency : '$label · $latency';
       case LinkState.connecting:
-        return 'LINK';
+        return route == ControlRoute.checking ? 'P2P…' : 'LINK';
       case LinkState.lost:
         return 'LOST';
       case LinkState.idle:
@@ -90,7 +96,8 @@ class HostPill extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  AnimatedSize(
+                  Flexible(
+                      child: AnimatedSize(
                     duration: const Duration(milliseconds: 450),
                     curve: Curves.easeOutBack,
                     alignment: Alignment.centerLeft,
@@ -107,13 +114,15 @@ class HostPill extends StatelessWidget {
                         ],
                       ),
                       transitionBuilder: (child, a) {
-                        final incoming = child.key == ValueKey<String>(h?.id ?? '-');
+                        final incoming =
+                            child.key == ValueKey<String>(h?.id ?? '-');
                         return AnimatedBuilder(
                           animation: a,
                           child: child,
                           builder: (context, child) {
                             final q = a.value;
-                            final dx = incoming ? d * 22 * (1 - q) : -d * 18 * (1 - q);
+                            final dx =
+                                incoming ? d * 22 * (1 - q) : -d * 18 * (1 - q);
                             final blur = (1 - q).clamp(0.0, 1.0) * 4;
                             final op = incoming
                                 ? (q * 1.4).clamp(0.0, 1.0)
@@ -136,41 +145,53 @@ class HostPill extends StatelessWidget {
                           },
                         );
                       },
-                      child: _Face(key: ValueKey<String>(h?.id ?? '-'), host: h),
+                      child:
+                          _Face(key: ValueKey<String>(h?.id ?? '-'), host: h),
                     ),
-                  ),
+                  )),
                   const SizedBox(width: 10),
-                  Container(
-                    height: 14,
-                    padding: const EdgeInsets.only(left: 10),
-                    decoration: const BoxDecoration(
-                      border: Border(left: BorderSide(color: P.hair2, width: 1)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 280),
-                          width: 5,
-                          height: 5,
-                          decoration: BoxDecoration(
-                            color: _dotColor,
-                            shape: BoxShape.circle,
-                            boxShadow: <BoxShadow>[
-                              BoxShadow(
-                                color: _dotColor.fade(0.6),
-                                blurRadius: 6,
+                  Semantics(
+                    button: onNetworkTap != null,
+                    label: onNetworkTap == null ? null : 'Network details',
+                    child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onNetworkTap,
+                        child: Center(
+                            child: Container(
+                          height: 14,
+                          padding: const EdgeInsets.only(left: 10),
+                          decoration: const BoxDecoration(
+                            border: Border(
+                                left: BorderSide(color: P.hair2, width: 1)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              AnimatedContainer(
+                                duration: const Duration(milliseconds: 280),
+                                width: 5,
+                                height: 5,
+                                decoration: BoxDecoration(
+                                  color: _dotColor,
+                                  shape: BoxShape.circle,
+                                  boxShadow: <BoxShadow>[
+                                    BoxShadow(
+                                      color: _dotColor.fade(0.6),
+                                      blurRadius: 6,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                _latencyText,
+                                style: PT
+                                    .mono(9)
+                                    .copyWith(color: P.text2, height: 1),
                               ),
                             ],
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          _latencyText,
-                          style: PT.mono(9).copyWith(color: P.text2, height: 1),
-                        ),
-                      ],
-                    ),
+                        ))),
                   ),
                 ],
               ),
@@ -196,12 +217,15 @@ class _Face extends StatelessWidget {
         Icon(
           h == null
               ? Icons.add_rounded
-              : (h.isMac ? Icons.laptop_mac_rounded : Icons.desktop_windows_rounded),
+              : (h.isMac
+                  ? Icons.laptop_mac_rounded
+                  : Icons.desktop_windows_rounded),
           size: 17,
           color: P.text2,
         ),
         const SizedBox(width: 8),
-        ConstrainedBox(
+        Flexible(
+            child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 170),
           child: Text(
             h?.name ?? 'Add a computer',
@@ -209,13 +233,13 @@ class _Face extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             softWrap: false,
             style: PT.display(14).copyWith(
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.14,
-              color: P.text,
-              height: 1,
-            ),
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.14,
+                  color: P.text,
+                  height: 1,
+                ),
           ),
-        ),
+        )),
       ],
     );
   }

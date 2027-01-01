@@ -14,6 +14,7 @@ dependencies:
   # (BonsoirDiscovery.ready / eventStream / service.resolve(serviceResolver)).
   bonsoir: ^5.1.0
   flutter_reactive_ble: ^5.6.0
+  flutter_webrtc: 1.2.1
   # X25519, HKDF-SHA256, ChaCha20-Poly1305 (pure Dart, works on every platform).
   cryptography: ^2.7.0
   # Gyroscope + accelerometer for Air mode.

@@ -19,6 +19,8 @@ mod input;
 mod one_euro;
 mod pairing;
 mod protocol;
+#[cfg(windows)]
+mod remote;
 mod smoother;
 mod tray;
 
