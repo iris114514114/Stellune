@@ -33,6 +33,7 @@ class _DesktopVideoState extends State<DesktopVideo>
   ScreenVideo? _video;
   bool _requested = false;
   bool _showing = false;
+  bool _failed = false;
   Timer? _resizeTimer;
   (int, int)? _pendingSize;
 
@@ -73,6 +74,7 @@ class _DesktopVideoState extends State<DesktopVideo>
     _resizeTimer?.cancel();
     _resizeTimer = null;
     _requested = false;
+    _failed = false;
     _video?.close();
     _video = null;
     _showing = false;
@@ -84,7 +86,10 @@ class _DesktopVideoState extends State<DesktopVideo>
     } else if (!_canPlay) {
       _notice('Connect over Wi-Fi or Tailscale to view the desktop.');
     } else {
-      setState(() => _requested = true);
+      setState(() {
+        _requested = true;
+        _failed = false;
+      });
     }
   }
 
@@ -144,9 +149,10 @@ class _DesktopVideoState extends State<DesktopVideo>
       });
     } catch (_) {
       if (mounted && video == _video) {
-        setState(_stop);
-        _notice(
-            'Desktop video unavailable. Check that Stellune is up to date on Windows.');
+        setState(() {
+          _stop();
+          _failed = true;
+        });
       }
     }
   }
@@ -200,7 +206,7 @@ class _DesktopVideoState extends State<DesktopVideo>
     return Semantics(
       button: !_requested || !widget.expanded,
       label: !_requested
-          ? 'Play desktop video'
+          ? (_failed ? 'Retry desktop video' : 'Play desktop video')
           : widget.expanded
               ? 'Desktop video'
               : 'Stop desktop video',
@@ -210,7 +216,7 @@ class _DesktopVideoState extends State<DesktopVideo>
         onTap: !_requested || !widget.expanded ? _toggle : null,
         onLongPress: widget.onExpand == null ? null : _expand,
         child: !_requested
-            ? widget.placeholder
+            ? (_failed ? _failedPreview() : widget.placeholder)
             : Stack(
                 fit: StackFit.expand,
                 children: [
@@ -234,6 +240,43 @@ class _DesktopVideoState extends State<DesktopVideo>
                 ],
               ),
       ),
+    );
+  }
+
+  Widget _failedPreview() {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.placeholder,
+        const ColoredBox(color: Color(0xAD09070E)),
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: PrismGlass(
+                radius: 18,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.refresh_rounded, color: Color(0xFFCCBAF2), size: 17),
+                    const SizedBox(width: 7),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Video unavailable', style: PT.display(12).copyWith(color: P.text)),
+                        Text('Tap to retry', style: PT.display(10).copyWith(color: P.text2)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

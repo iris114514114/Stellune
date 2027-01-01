@@ -112,6 +112,8 @@ class _ControlScreenState extends State<ControlScreen>
         _s.control.resume();
         _background.start();
       case AppLifecycleState.paused:
+        _s.control.suspend(keepNetwork: true);
+        _background.stop();
       case AppLifecycleState.detached:
         _s.control.suspend();
         _background.stop();

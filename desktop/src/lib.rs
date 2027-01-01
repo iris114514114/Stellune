@@ -210,6 +210,29 @@ fn shutdown(app: &App) {
 static STARTUP: std::sync::OnceLock<extern "C" fn(i32) -> i32> = std::sync::OnceLock::new();
 
 #[cfg(windows)]
+static MEDIA_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(windows)]
+static MEDIA_STATUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(windows)]
+pub(crate) fn media_status() -> u8 {
+    MEDIA_REQUESTED.store(true, Ordering::Relaxed);
+    MEDIA_STATUS.load(Ordering::Relaxed)
+}
+
+#[cfg(windows)]
+#[no_mangle]
+pub extern "C" fn take_media_status_request() -> i32 {
+    i32::from(MEDIA_REQUESTED.swap(false, Ordering::Relaxed))
+}
+
+#[cfg(windows)]
+#[no_mangle]
+pub extern "C" fn set_media_status(status: u8) {
+    MEDIA_STATUS.store(status.min(2), Ordering::Relaxed);
+}
+
+#[cfg(windows)]
 #[no_mangle]
 pub extern "C" fn run_receiver(startup: extern "C" fn(i32) -> i32) {
     if STARTUP.set(startup).is_ok() {

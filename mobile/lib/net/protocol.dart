@@ -47,6 +47,8 @@ abstract final class MsgType {
   static const int ping = 0x0A;
   static const int pong = 0x0B; // host → device
   static const int bye = 0x0C;
+  static const int mediaQuery = 0x0D;
+  static const int mediaStatus = 0x0E;
 }
 
 abstract final class MouseButton {

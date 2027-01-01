@@ -15,6 +15,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
+using Windows.Media.Control;
 
 [assembly: AssemblyTitle("星汐 Stellune")]
 [assembly: AssemblyProduct("Stellune")]
@@ -55,6 +56,14 @@ internal sealed class Stellune
     [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     static extern void run_receiver(StartupCallback callback);
 
+    [DllImport("airwand_core.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    static extern int take_media_status_request();
+
+    [DllImport("airwand_core.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    static extern void set_media_status(byte status);
+
     static int StartupAction(int toggle)
     {
         try
@@ -83,8 +92,47 @@ internal sealed class Stellune
             Directory.CreateDirectory(Path.GetDirectoryName(LogPath));
             var bluetooth = new Stellune();
             Task.Run((Func<Task>)bluetooth.Start);
+            Task.Run((Func<Task>)RefreshMediaStatus);
             run_receiver(Startup);
             GC.KeepAlive(bluetooth);
+        }
+    }
+
+    static async Task RefreshMediaStatus()
+    {
+        GlobalSystemMediaTransportControlsSessionManager manager = null;
+        while (true)
+        {
+            await Task.Delay(250);
+            if (take_media_status_request() == 0) continue;
+            try
+            {
+                if (manager == null)
+                    manager = await Run(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
+                var session = manager.GetCurrentSession();
+                var info = session == null ? null : session.GetPlaybackInfo();
+                byte state = 0;
+                if (info != null)
+                {
+                    switch (info.PlaybackStatus)
+                    {
+                        case GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing:
+                            state = 2;
+                            break;
+                        case GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused:
+                        case GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped:
+                            state = 1;
+                            break;
+                    }
+                }
+                set_media_status(state);
+            }
+            catch (Exception)
+            {
+                manager = null;
+                set_media_status(0);
+            }
+            if (manager == null) await Task.Delay(1000);
         }
     }
 

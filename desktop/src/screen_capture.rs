@@ -170,17 +170,21 @@ impl Screen {
             for (x, column) in columns.iter().enumerate() {
                 let pixel = row + column;
                 let (b, g, r) = (i32::from(bgra[pixel]), i32::from(bgra[pixel + 1]), i32::from(bgra[pixel + 2]));
-                let level = (66 * r + 129 * g + 25 * b + 128) >> 8;
-                // Slightly lower preview midtones while retaining SDR black and white.
-                luma[y * width + x] = (16 + level - level * (219 - level) / 1200) as u8;
+                luma[y * width + x] = bt709_luma(r, g, b);
                 if x % 2 == 0 && y % 2 == 0 {
                     let offset = (y / 2) * width + x;
-                    chroma[offset] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128) as u8;
-                    chroma[offset + 1] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128) as u8;
+                    chroma[offset] = (((-103 * r - 347 * g + 450 * b + 512) >> 10) + 128) as u8;
+                    chroma[offset + 1] = (((450 * r - 409 * g - 41 * b + 512) >> 10) + 128) as u8;
                 }
             }
         }
     }
+}
+
+// DXGI supplies sRGB BGRA. Keep its transfer curve and use limited-range
+// BT.709 coefficients matching the H.264 stream metadata.
+fn bt709_luma(r: i32, g: i32, b: i32) -> u8 {
+    (16 + ((187 * r + 629 * g + 63 * b + 512) >> 10)) as u8
 }
 
 fn draw_pointer(frame: &mut [u8], width: usize, height: usize, x: isize, y: isize) {
@@ -212,6 +216,16 @@ fn draw_pointer(frame: &mut [u8], width: usize, height: usize, x: isize, y: isiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_color_preserves_sdr_black_midgray_and_white() {
+        for (channel, luma) in [(0, 16), (128, 126), (255, 235)] {
+            assert_eq!(bt709_luma(channel, channel, channel), luma);
+        }
+        assert_eq!(bt709_luma(255, 0, 0), 63);
+        assert_eq!(bt709_luma(0, 255, 0), 173);
+        assert_eq!(bt709_luma(0, 0, 255), 32);
+    }
 
     #[test]
     fn pointer_has_contrast_and_clips_at_display_edges() {

@@ -208,7 +208,16 @@ impl Control {
                 }
                 log::info!("{} said goodbye", session.name);
             }
-            Message::Pong { .. } | Message::CursorPong { .. } => {}
+            Message::MediaQuery => {
+                #[cfg(windows)]
+                let status = crate::media_status();
+                #[cfg(not(windows))]
+                let status = 0;
+                self.send_pong(&device_id, &key, Message::MediaStatus {
+                    client_session: plain.session, echo_seq: plain.seq, status
+                }, from);
+            }
+            Message::Pong { .. } | Message::CursorPong { .. } | Message::MediaStatus { .. } => {}
             ref msg => {
                 if !self.app.is_paused() {
                     self.injector.send(msg.clone());
