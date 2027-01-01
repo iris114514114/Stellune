@@ -137,6 +137,24 @@ class _DesktopVideoState extends State<DesktopVideo>
         widget.host.isMac) {
       return widget.placeholder;
     }
+    if (widget.host.useBle) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.placeholder,
+          const Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(4, 0, 4, 6),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: _VideoRequiresWiFi(),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     final video = _video;
     return Semantics(
       button: video == null || !widget.expanded,
@@ -173,6 +191,38 @@ class _DesktopVideoState extends State<DesktopVideo>
                     ),
                 ],
               ),
+      ),
+    );
+  }
+}
+
+class _VideoRequiresWiFi extends StatelessWidget {
+  const _VideoRequiresWiFi();
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Connect over Wi-Fi or Tailscale to view the desktop',
+      excludeSemantics: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0xD91A1722),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: const Color(0x36CDB9F4)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.wifi_rounded,
+                  size: 11, color: Color(0xFFCCBAF2)),
+              const SizedBox(width: 4),
+              Text('Wi-Fi required',
+                  style: PT.display(10).copyWith(color: Colors.white)),
+            ],
+          ),
+        ),
       ),
     );
   }
