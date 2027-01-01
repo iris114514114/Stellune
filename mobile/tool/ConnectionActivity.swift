@@ -23,7 +23,8 @@ private final class ConnectionActivity {
                     return
                 }
                 let content = ActivityContent(
-                    state: ConnectionActivityAttributes.ContentState(state: state, route: values["route"] ?? ""),
+                    state: ConnectionActivityAttributes.ContentState(
+                        state: state, route: values["route"] ?? "", language: values["language"]),
                     staleDate: Date().addingTimeInterval(12)
                 )
                 if let activity = Activity<ConnectionActivityAttributes>.activities.first {

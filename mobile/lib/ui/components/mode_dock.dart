@@ -3,6 +3,7 @@
 // springs (0.42/0.74 and 0.42/0.86 like the prototype) with a spectral glow
 // bleeding out of its bottom edge.
 
+import '../ui_language.dart';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -241,7 +242,7 @@ class _DockButton extends StatelessWidget {
     return Semantics(
       button: true,
       selected: on,
-      label: item.label,
+      label: context.tr(item.label),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
@@ -254,7 +255,7 @@ class _DockButton extends StatelessWidget {
               Icon(item.icon, size: 19, color: c),
               const SizedBox(height: 3),
               Text(
-                item.label,
+                context.tr(item.label),
                 style: PT.display(10.5).copyWith(
                   fontWeight: FontWeight.w600,
                   letterSpacing: 0.1,

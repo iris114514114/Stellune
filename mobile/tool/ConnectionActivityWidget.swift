@@ -15,7 +15,7 @@ struct StelluneConnectionWidget: Widget {
                     status(context)
                 }
                 Spacer()
-                reconnectLink
+                reconnectLink(context)
             }
             .padding()
             .activityBackgroundTint(Color(red: 0.10, green: 0.08, blue: 0.15))
@@ -26,7 +26,7 @@ struct StelluneConnectionWidget: Widget {
                     Label("星汐", systemImage: "sparkle").foregroundStyle(.purple)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    reconnectLink
+                    reconnectLink(context)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     status(context)
@@ -45,9 +45,9 @@ struct StelluneConnectionWidget: Widget {
         }
     }
 
-    private var reconnectLink: some View {
+    private func reconnectLink(_ context: ActivityViewContext<ConnectionActivityAttributes>) -> some View {
         Link(destination: reconnect) {
-            Label("重连", systemImage: "arrow.clockwise")
+            Label(context.state.language == "zh" ? "重连" : "Reconnect", systemImage: "arrow.clockwise")
                 .font(.caption.bold())
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -68,6 +68,15 @@ struct StelluneConnectionWidget: Widget {
     }
 
     private func label(_ context: ActivityViewContext<ConnectionActivityAttributes>) -> String {
+        if context.state.language != "zh" {
+            if context.isStale { return "Checking connection" }
+            switch context.state.state {
+            case "connected": return "Connected"
+            case "connecting": return "Connecting"
+            case "lost": return "Connection lost"
+            default: return "Disconnected"
+            }
+        }
         if context.isStale { return "等待确认" }
         switch context.state.state {
         case "connected": return "已连接"

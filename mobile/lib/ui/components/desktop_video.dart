@@ -1,3 +1,4 @@
+import '../ui_language.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -36,6 +37,9 @@ class _DesktopVideoState extends State<DesktopVideo>
   bool _failed = false;
   Timer? _resizeTimer;
   (int, int)? _pendingSize;
+  DateTime? _resizeAfter;
+  Object _surface = Object();
+  int? _viewId;
 
   @override
   void initState() {
@@ -63,6 +67,11 @@ class _DesktopVideoState extends State<DesktopVideo>
     if (widget.expanded && !old.expanded && _canPlay) {
       _requested = true;
     }
+    if (widget.expanded != old.expanded) {
+      _resizeTimer?.cancel();
+      _resizeTimer = null;
+      _resizeAfter = DateTime.now().add(const Duration(milliseconds: 350));
+    }
   }
 
   @override
@@ -75,6 +84,8 @@ class _DesktopVideoState extends State<DesktopVideo>
     _resizeTimer = null;
     _requested = false;
     _failed = false;
+    _surface = Object();
+    _viewId = null;
     _video?.close();
     _video = null;
     _showing = false;
@@ -109,14 +120,19 @@ class _DesktopVideoState extends State<DesktopVideo>
     if (_resizeTimer != null && _pendingSize == size) return;
     _resizeTimer?.cancel();
     _pendingSize = size;
-    _resizeTimer = Timer(const Duration(milliseconds: 120), () {
+    final remaining = _resizeAfter?.difference(DateTime.now()) ?? Duration.zero;
+    final delay = remaining > const Duration(milliseconds: 160)
+        ? remaining
+        : const Duration(milliseconds: 160);
+    _resizeTimer = Timer(delay, () {
       _resizeTimer = null;
       if (!mounted || !_requested) return;
       setState(() {
         _video?.close();
         _video = ScreenVideo(widget.host, widget.deviceId, size: size);
-        _showing = false;
       });
+      final viewId = _viewId;
+      if (viewId != null) unawaited(_play(_video!, viewId, replacing: true));
     });
   }
 
@@ -131,19 +147,23 @@ class _DesktopVideoState extends State<DesktopVideo>
     widget.onExpand?.call();
   }
 
-  Future<void> _play(ScreenVideo video, int viewId) async {
+  Future<void> _play(ScreenVideo video, int viewId, {bool replacing = false}) async {
     if (video != _video) return;
     final player = MethodChannel('app.airwand/desktop-video/$viewId');
     final startup = Stopwatch()..start();
+    var receivedFrame = false;
     try {
+      if (replacing) await player.invokeMethod<void>('reset');
+      if (video != _video) return;
       await video.play((frame) async {
         final ready = await player
             .invokeMethod<bool>('frame', frame)
             .timeout(const Duration(seconds: 3));
-        if (ready == true && mounted && video == _video && !_showing) {
-          setState(() => _showing = true);
+        if (ready == true) {
+          receivedFrame = true;
+          if (mounted && video == _video && !_showing) setState(() => _showing = true);
         }
-        if (!_showing && video == _video && startup.elapsed.inSeconds >= 5) {
+        if (!receivedFrame && video == _video && startup.elapsed.inSeconds >= 5) {
           throw TimeoutException('Waiting for a decodable video frame');
         }
       });
@@ -159,7 +179,7 @@ class _DesktopVideoState extends State<DesktopVideo>
 
   void _notice(String message) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+        .showSnackBar(SnackBar(content: Text(context.tr(message))));
   }
 
   @override
@@ -203,6 +223,7 @@ class _DesktopVideoState extends State<DesktopVideo>
 
   Widget _picture() {
     final video = _video;
+    final surface = _surface;
     return Semantics(
       button: !_requested || !widget.expanded,
       label: !_requested
@@ -223,10 +244,14 @@ class _DesktopVideoState extends State<DesktopVideo>
                   if (video != null)
                     IgnorePointer(
                       child: UiKitView(
-                        key: ObjectKey(video),
+                        key: ObjectKey(surface),
                         viewType: 'app.airwand/desktop-video',
-                        onPlatformViewCreated: (id) =>
-                            unawaited(_play(video, id)),
+                        onPlatformViewCreated: (id) {
+                          final active = _video;
+                          if (!mounted || active == null || surface != _surface) return;
+                          _viewId = id;
+                          unawaited(_play(active, id));
+                        },
                       ),
                     ),
                   if (!_showing)
@@ -266,8 +291,8 @@ class _DesktopVideoState extends State<DesktopVideo>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('Video unavailable', style: PT.display(12).copyWith(color: P.text)),
-                        Text('Tap to retry', style: PT.display(10).copyWith(color: P.text2)),
+                        Text(context.tr('Video unavailable'), style: PT.display(12).copyWith(color: P.text)),
+                        Text(context.tr('Tap to retry'), style: PT.display(10).copyWith(color: P.text2)),
                       ],
                     ),
                   ],
@@ -287,7 +312,7 @@ class _VideoRequiresWiFi extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: 'Connect over Wi-Fi or Tailscale to view the desktop',
+      label: context.tr('Connect over Wi-Fi or Tailscale to view the desktop'),
       excludeSemantics: true,
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -303,7 +328,7 @@ class _VideoRequiresWiFi extends StatelessWidget {
               const Icon(Icons.wifi_rounded,
                   size: 11, color: Color(0xFFCCBAF2)),
               const SizedBox(width: 4),
-              Text('Wi-Fi required',
+              Text(context.tr('Wi-Fi required'),
                   style: PT.display(10).copyWith(color: Colors.white)),
             ],
           ),

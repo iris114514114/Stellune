@@ -24,6 +24,7 @@ class RemoteModel extends ChangeNotifier {
   CursorPreview? _sample;
   int screenRevision = 0;
   bool get live => _sample?.clientSession != null;
+  bool get onPrimaryDisplay => (_sample?.left ?? 0) == 0 && (_sample?.top ?? 0) == 0;
 
   Offset cursor = const Offset(800, 500);
   double scroll = 0;
@@ -170,6 +171,7 @@ class RemotePreview extends StatelessWidget {
     this.videoKey,
     this.onExpand,
     this.expanded = false,
+    this.magnified = false,
   });
 
   final RemoteModel model;
@@ -182,6 +184,7 @@ class RemotePreview extends StatelessWidget {
   final GlobalKey? videoKey;
   final VoidCallback? onExpand;
   final bool expanded;
+  final bool magnified;
 
   static String _two(int v) => v.toString().padLeft(2, '0');
 
@@ -197,7 +200,13 @@ class RemotePreview extends StatelessWidget {
         ),
         child: ClipRRect(
           borderRadius: radius,
-          child: ColoredBox(color: Colors.black, child: _picture()),
+          child: ColoredBox(
+            color: Colors.black,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 7),
+              child: _expandedPicture(),
+            ),
+          ),
         ),
       );
     }
@@ -287,6 +296,34 @@ class RemotePreview extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _expandedPicture() {
+    final video = _picture();
+    if (!magnified) return video;
+    return LayoutBuilder(
+      builder: (context, box) => ListenableBuilder(
+        listenable: model,
+        child: video,
+        builder: (_, child) {
+          const zoom = 2.0;
+          final fitted = applyBoxFit(
+            BoxFit.contain, model.display, Size(box.maxWidth, box.maxHeight),
+          ).destination;
+          final cursor = model.onPrimaryDisplay ? model.cursor : model.display.center(Offset.zero);
+          final offset = Offset(
+            (.5 - cursor.dx / model.display.width).clamp(-.25, .25) * fitted.width * zoom,
+            (.5 - cursor.dy / model.display.height).clamp(-.25, .25) * fitted.height * zoom,
+          );
+          return ClipRect(
+            child: Transform.translate(
+              offset: offset,
+              child: Transform.scale(scale: zoom, child: child),
+            ),
+          );
+        },
       ),
     );
   }

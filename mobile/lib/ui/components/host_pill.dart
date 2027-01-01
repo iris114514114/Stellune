@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import '../../net/control.dart';
 import '../../net/hosts.dart';
 import '../prism/prism.dart';
+import '../ui_language.dart';
 
 class HostPill extends StatelessWidget {
   const HostPill({
@@ -47,19 +48,19 @@ class HostPill extends StatelessWidget {
     return P.latencyColor(ms);
   }
 
-  String get _latencyText {
+  String _latencyText(BuildContext context) {
     switch (state) {
       case LinkState.connected:
         final ms = latencyMs;
         final latency = ms == null ? '— MS' : '$ms MS';
         final label = route?.shortLabel;
-        return label == null ? latency : '$label · $latency';
+        return label == null ? latency : '${context.tr(label)} · $latency';
       case LinkState.connecting:
-        return route == ControlRoute.checking ? 'P2P…' : 'LINK';
+        return route == ControlRoute.checking ? 'P2P…' : context.tr('Connecting');
       case LinkState.lost:
-        return 'LOST';
+        return context.tr('Connection lost');
       case LinkState.idle:
-        return 'IDLE';
+        return context.tr('Idle');
     }
   }
 
@@ -182,7 +183,7 @@ class HostPill extends StatelessWidget {
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                _latencyText,
+                                _latencyText(context),
                                 style: PT
                                     .mono(9)
                                     .copyWith(color: P.text2, height: 1),

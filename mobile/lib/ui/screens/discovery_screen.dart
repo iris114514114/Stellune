@@ -3,6 +3,7 @@
 // rims for every computer found, a list of rows and manual IP entry.
 // Port of b-prism.html "Discovery".
 
+import '../ui_language.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -321,7 +322,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
                   _header(),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
-                    child: Text('Nearby', style: PT.display(40)),
+                    child: Text(context.tr('Nearby'), style: PT.display(40)),
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -360,7 +361,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
             onTap: () => Navigator.of(context).maybePop(),
             child: Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
               const Icon(Icons.chevron_left_rounded, size: 22, color: P.text),
-              Text('Back', style: PT.body.copyWith(fontWeight: FontWeight.w600)),
+              Text(context.tr('Back'), style: PT.body.copyWith(fontWeight: FontWeight.w600)),
             ]),
           ),
         const Spacer(),
@@ -520,7 +521,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
                 strong: true,
                 radius: 20,
                 padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-                child: Text('Connect',
+                child: Text(context.tr('Connect'),
                     style: PT.body.copyWith(fontSize: 14, fontWeight: FontWeight.w600)),
               ),
             ),

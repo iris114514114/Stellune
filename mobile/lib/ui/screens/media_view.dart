@@ -1,3 +1,4 @@
+import '../ui_language.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -21,9 +22,6 @@ class MediaView extends StatefulWidget {
   State<MediaView> createState() => _MediaViewState();
 }
 
-/// One volume step on the host is ~6.25 % (16 steps, as on macOS).
-const double _step = 1 / 16;
-
 class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
   late final AnimationController _pp = AnimationController(
       vsync: this, duration: const Duration(milliseconds: 420), value: 1);
@@ -31,9 +29,8 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
       vsync: this, duration: const Duration(seconds: 6))
     ..repeat();
   bool _playing = false;
-  bool _muted = false;
-  double _vol = 0.5;
-  int _lastStep = 8;
+  bool? _pendingPlaying;
+  Timer? _playbackProbe;
   bool _presenter = false;
   String _status = 'Ready';
   int _slides = 0;
@@ -62,7 +59,13 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
 
   void _syncPlayback() {
     final playing = _control?.mediaPlaying;
-    if (!mounted || playing == _reportedPlaying) return;
+    if (!mounted) return;
+    if (_pendingPlaying != null) {
+      if (playing != _pendingPlaying) return;
+      _pendingPlaying = null;
+      _playbackProbe?.cancel();
+    }
+    if (playing == _reportedPlaying && (playing == null || playing == _playing)) return;
     setState(() {
       _reportedPlaying = playing;
       if (playing != null && playing != _playing) {
@@ -77,6 +80,7 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _playbackProbe?.cancel();
     _mediaPoll?.cancel();
     _control?.removeListener(_syncPlayback);
     _pp.dispose();
@@ -92,9 +96,15 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
     setState(() {
       switch (id) {
         case MediaId.playPause:
-          if (s.control.host?.isMac == true) {
-            _playing = !_playing;
-            _pp.forward(from: 0);
+          _playing = !_playing;
+          _pp.forward(from: 0);
+          if (s.control.host?.isMac == false) {
+            _pendingPlaying = _playing;
+            _playbackProbe?.cancel();
+            _playbackProbe = Timer(const Duration(milliseconds: 1800), () {
+              _pendingPlaying = null;
+              _syncPlayback();
+            });
           }
           _status = 'Play / pause';
           s.control.requestMediaStatus();
@@ -102,28 +112,11 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
           _status = 'Next track';
         case MediaId.previous:
           _status = 'Previous track';
-        case MediaId.mute:
-          _muted = !_muted;
-          _status = _muted ? 'Muted' : 'Sound on';
+        case MediaId.volumeUp:
+          _status = 'Volume up';
+        case MediaId.volumeDown:
+          _status = 'Volume down';
       }
-    });
-  }
-
-  void _volume(double v) {
-    final s = _s;
-    final step = (v / _step).round();
-    if (step != _lastStep) {
-      final up = step > _lastStep;
-      for (var i = 0; i < (step - _lastStep).abs(); i++) {
-        s.control.media(up ? MediaId.volumeUp : MediaId.volumeDown);
-      }
-      _lastStep = step;
-      s.haptics.selection();
-      _status = up ? 'Volume up' : 'Volume down';
-    }
-    setState(() {
-      _vol = v;
-      if (_muted && v > 0) _muted = false;
     });
   }
 
@@ -162,10 +155,10 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(_playing ? 'Playing' : (_reportedPlaying == false ? 'Paused' : 'System media'),
+                    Text(context.tr(_playing ? 'Playing' : (_reportedPlaying == false ? 'Paused' : 'System media')),
                         style: uiText(21, weight: FontWeight.w700, tracking: -0.03)),
                     const SizedBox(height: 4),
-                    Text('System media · on ${host?.name ?? 'your computer'}',
+                    Text('${context.tr('System media')} · ${host?.name ?? context.tr('Computer')}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: uiText(13, color: P.text2)),
@@ -188,7 +181,7 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
                 const SizedBox(width: 26),
                 Semantics(
                   button: true,
-                  label: 'Play or pause',
+                  label: context.tr(_playing ? 'Pause' : 'Play'),
                   child: Pressable(
                     onTap: () => _media(MediaId.playPause),
                     child: SizedBox.square(
@@ -233,32 +226,17 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
               spectrum: spectrum,
               padding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
               child: Row(children: <Widget>[
-                Pressable(
-                  onTap: () => _media(MediaId.mute),
-                  child: SizedBox.square(
-                    dimension: 42,
-                    child: Icon(
-                      _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                      size: 20,
-                      color: P.text,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ModeSlider(
-                    value: _muted ? 0 : _vol,
-                    spectrum: spectrum,
-                    onChanged: _volume,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                SizedBox(
-                  width: 26,
-                  child: Text('${_muted ? 0 : (_vol * 100).round()}',
-                      textAlign: TextAlign.right,
-                      style: uiText(13, color: P.text2)),
-                ),
+                Expanded(child: _VolumeButton(
+                  icon: Icons.remove_rounded,
+                  label: 'Volume down',
+                  onTap: () => _media(MediaId.volumeDown),
+                )),
+                const Icon(Icons.volume_up_outlined, size: 19, color: P.text2),
+                Expanded(child: _VolumeButton(
+                  icon: Icons.add_rounded,
+                  label: 'Volume up',
+                  onTap: () => _media(MediaId.volumeUp),
+                )),
               ]),
             ),
           ),
@@ -275,9 +253,9 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text('Presenter', style: uiText(15, weight: FontWeight.w600)),
+                      Text(context.tr('Presenter'), style: uiText(15, weight: FontWeight.w600)),
                       const SizedBox(height: 2),
-                      Text('Two giant Back and Next areas',
+                      Text(context.tr('Two giant Back and Next areas'),
                           style: uiText(12, color: P.text3)),
                     ],
                   ),
@@ -340,7 +318,7 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
                           radius: 999,
                           padding: const EdgeInsets.symmetric(horizontal: 22),
                           child: Center(
-                            child: Text('Done', style: uiText(14, weight: FontWeight.w600)),
+                            child: Text(context.tr('Done'), style: uiText(14, weight: FontWeight.w600)),
                           ),
                         ),
                       ),
@@ -355,6 +333,27 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
   }
 }
 
+class _VolumeButton extends StatelessWidget {
+  const _VolumeButton({required this.icon, required this.label, required this.onTap});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: context.tr(label),
+      child: Pressable(
+        scale: .88,
+        onTap: onTap,
+        child: SizedBox(height: 50, child: Icon(icon, color: P.text)),
+      ),
+    );
+  }
+}
+
 class _RoundBtn extends StatelessWidget {
   const _RoundBtn({required this.icon, required this.label, required this.onTap});
   final IconData icon;
@@ -365,7 +364,7 @@ class _RoundBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: label,
+      label: context.tr(label),
       child: Pressable(
         onTap: onTap,
         child: SizedBox.square(
@@ -545,7 +544,7 @@ class _Zone extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Cap(caption),
-                Text(title,
+                Text(context.tr(title),
                     style: uiText(44, weight: FontWeight.w700, tracking: -0.04)
                         .copyWith(height: 0.95)),
               ],

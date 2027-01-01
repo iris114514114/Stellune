@@ -15,6 +15,7 @@ class AppSettings extends ChangeNotifier {
     _scrollTicks = _prefs.getBool(_kTicks) ?? true;
     _tapToClick = _prefs.getBool(_kTap) ?? true;
     _themeMode = _parseTheme(_prefs.getString(_kTheme));
+    _language = _prefs.getString(_kLanguage) == 'zh' ? 'zh' : 'en';
     _deviceName = _prefs.getString(_kName) ?? _defaultDeviceName();
   }
 
@@ -32,6 +33,7 @@ class AppSettings extends ChangeNotifier {
   static const String _kTicks = 'orbit.scrollTicks';
   static const String _kTap = 'orbit.tapToClick';
   static const String _kTheme = 'orbit.theme';
+  static const String _kLanguage = 'orbit.language';
   static const String _kName = 'orbit.deviceName';
 
   final SharedPreferences _prefs;
@@ -45,6 +47,15 @@ class AppSettings extends ChangeNotifier {
   late bool _scrollTicks;
   late bool _tapToClick;
   late ThemeMode _themeMode;
+  late String _language;
+  String get language => _language;
+
+  set language(String value) {
+    if ((value != 'en' && value != 'zh') || value == _language) return;
+    _language = value;
+    _prefs.setString(_kLanguage, value);
+    notifyListeners();
+  }
   late String _deviceName;
 
   double get pointerSpeed => _pointerSpeed;

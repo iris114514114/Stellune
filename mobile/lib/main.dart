@@ -7,6 +7,7 @@ import 'state/connection_activity.dart';
 import 'ui/screens/control_screen.dart';
 import 'ui/screens/discovery_screen.dart';
 import 'ui/theme.dart';
+import 'ui/ui_language.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -42,11 +43,14 @@ class AirWandApp extends StatelessWidget {
           themeMode: services.settings.themeMode,
           builder: (context, child) {
             final b = Theme.of(context).brightness;
-            return AnnotatedRegion<SystemUiOverlayStyle>(
-              value: PrismTheme.overlayFor(b),
-              child: ColoredBox(
-                color: b == Brightness.dark ? P.bg : PLight.bg,
-                child: child ?? const SizedBox.shrink(),
+            return UiLanguage(
+              code: services.settings.language,
+              child: AnnotatedRegion<SystemUiOverlayStyle>(
+                value: PrismTheme.overlayFor(b),
+                child: ColoredBox(
+                  color: b == Brightness.dark ? P.bg : PLight.bg,
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             );
           },

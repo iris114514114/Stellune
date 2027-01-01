@@ -3,6 +3,7 @@
 // spectral "waiting" beam, and a drawn check on success.
 // Port of b-prism.html "Pairing".
 
+import '../ui_language.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -438,7 +439,7 @@ class _PairingSheetState extends State<PairingSheet>
               painter: _CheckPainter(_check.value.clamp(0.0, 1.0)),
             ),
             const SizedBox(height: 12),
-            Text('Paired', style: PT.display(30)),
+            Text(context.tr('Paired'), style: PT.display(30)),
             const SizedBox(height: 12),
             _cap('$name · end-to-end encrypted', align: TextAlign.center),
           ],
@@ -515,7 +516,7 @@ class _PairingSheetState extends State<PairingSheet>
           child: const Icon(Icons.close_rounded, color: P.bad, size: 28),
         ),
         const SizedBox(height: 14),
-        Text("Couldn't pair", style: PT.display(26)),
+        Text(context.tr("Couldn't pair"), style: PT.display(26)),
         const SizedBox(height: 8),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -534,7 +535,7 @@ class _PairingSheetState extends State<PairingSheet>
           child: PrismGlass(
             radius: 23,
             padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
-            child: Text('Try again',
+            child: Text(context.tr('Try again'),
                 style: PT.body.copyWith(fontSize: 14, fontWeight: FontWeight.w600)),
           ),
         ),

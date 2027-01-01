@@ -3,6 +3,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../ui_language.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 
 import '../../net/hosts.dart';
@@ -28,7 +29,7 @@ class Cap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Text(
-      text.toUpperCase(),
+      context.tr(text).toUpperCase(),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: PT.mono(size).copyWith(
@@ -458,7 +459,7 @@ class ModeSegmented<T> extends StatelessWidget {
                       style: uiText(13,
                           weight: FontWeight.w600,
                           color: o.$1 == value ? P.text : P.text3),
-                      child: Text(o.$2),
+                      child: Text(context.tr(o.$2)),
                     ),
                   ),
                 ),

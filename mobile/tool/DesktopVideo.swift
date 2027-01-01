@@ -46,6 +46,7 @@ private final class DesktopVideoSurface: UIView {
 private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
     private let surface: DesktopVideoSurface
     private let channel: FlutterMethodChannel
+    private let sampleQueue = DispatchQueue(label: "app.airwand.video.samples", qos: .userInitiated)
     private var sps: [UInt8] = []
     private var pps: [UInt8] = []
     private var format: CMVideoFormatDescription?
@@ -60,11 +61,31 @@ private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
         surface.backgroundColor = .black
         surface.display.videoGravity = .resizeAspect
         channel.setMethodCallHandler { [weak self] call, result in
+            if call.method == "reset", let self = self {
+                self.surface.display.flush()
+                self.sampleQueue.async {
+                    self.waitingForKeyframe = true
+                    DispatchQueue.main.async { result(nil) }
+                }
+                return
+            }
             guard call.method == "frame", let frame = call.arguments as? FlutterStandardTypedData else {
                 result(FlutterMethodNotImplemented)
                 return
             }
-            result(self?.enqueue(frame.data) ?? false)
+            guard let self = self else { result(false); return }
+            let display = self.surface.display
+            let reset = display.status == .failed || !display.isReadyForMoreMediaData
+            if reset { display.flush() }
+            self.sampleQueue.async {
+                let sample = self.makeSample(frame.data, reset: reset)
+                DispatchQueue.main.async {
+                    guard let (buffer, size) = sample else { result(false); return }
+                    self.surface.videoSize = size
+                    display.enqueue(buffer)
+                    result(true)
+                }
+            }
         }
     }
 
@@ -74,11 +95,8 @@ private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
 
     func view() -> UIView { surface }
 
-    private func enqueue(_ accessUnit: Data) -> Bool {
-        if surface.display.status == .failed || !surface.display.isReadyForMoreMediaData {
-            surface.display.flush()
-            waitingForKeyframe = true
-        }
+    private func makeSample(_ accessUnit: Data, reset: Bool) -> (CMSampleBuffer, CGSize)? {
+        if reset { waitingForKeyframe = true }
         let bytes = [UInt8](accessUnit)
         var payload = Data()
         var picture = false
@@ -102,10 +120,10 @@ private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
                 break
             }
         }
-        guard picture, !waitingForKeyframe || idr else { return false }
+        guard picture, !waitingForKeyframe || idr else { return nil }
         if format == nil { format = makeFormat() }
-        guard let format = format else { return false }
-        surface.videoSize = CMVideoFormatDescriptionGetPresentationDimensions(
+        guard let format = format else { return nil }
+        let dimensions = CMVideoFormatDescriptionGetPresentationDimensions(
             format, usePixelAspectRatio: true, useCleanAperture: true
         )
 
@@ -114,13 +132,13 @@ private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
             allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: payload.count,
             blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
             dataLength: payload.count, flags: 0, blockBufferOut: &block
-        ) == noErr, let block = block else { return false }
+        ) == noErr, let block = block else { return nil }
         let copied = payload.withUnsafeBytes { buffer -> OSStatus in
             guard let base = buffer.baseAddress else { return -1 }
             return CMBlockBufferReplaceDataBytes(with: base, blockBuffer: block,
                                                  offsetIntoDestination: 0, dataLength: buffer.count)
         }
-        guard copied == noErr else { return false }
+        guard copied == noErr else { return nil }
         var timing = CMSampleTimingInfo(
             duration: .invalid,
             presentationTimeStamp: CMTime(value: timestamp, timescale: 60),
@@ -133,16 +151,15 @@ private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
             allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
             sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
             sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample
-        ) == noErr, let sample = sample else { return false }
+        ) == noErr, let sample = sample else { return nil }
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
             let entry = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
             CFDictionarySetValue(entry,
                 Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
         }
-        surface.display.enqueue(sample)
         waitingForKeyframe = false
-        return true
+        return (sample, dimensions)
     }
 
     private func makeFormat() -> CMVideoFormatDescription? {
