@@ -81,9 +81,14 @@ private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
                 let sample = self.makeSample(frame.data, reset: reset)
                 DispatchQueue.main.async {
                     guard let (buffer, size) = sample else { result(false); return }
+                    let sizeChanged = self.surface.videoSize != size
                     self.surface.videoSize = size
                     display.enqueue(buffer)
-                    result(true)
+                    if sizeChanged && size.height > 0 {
+                        result(Double(size.width / size.height))
+                    } else {
+                        result(true)
+                    }
                 }
             }
         }

@@ -169,6 +169,8 @@ class RemotePreview extends StatelessWidget {
     required this.onStep,
     this.deviceId,
     this.videoKey,
+    this.onVideoAspectRatio,
+    this.compactPortrait = false,
     this.onExpand,
     this.expanded = false,
     this.magnified = false,
@@ -182,6 +184,8 @@ class RemotePreview extends StatelessWidget {
   final ValueChanged<int> onStep;
   final Uint8List? deviceId;
   final GlobalKey? videoKey;
+  final ValueChanged<double>? onVideoAspectRatio;
+  final bool compactPortrait;
   final VoidCallback? onExpand;
   final bool expanded;
   final bool magnified;
@@ -203,7 +207,7 @@ class RemotePreview extends StatelessWidget {
           child: ColoredBox(
             color: Colors.black,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 7),
+              padding: EdgeInsets.symmetric(horizontal: compactPortrait ? 0 : 7),
               child: _expandedPicture(),
             ),
           ),
@@ -339,6 +343,7 @@ class RemotePreview extends StatelessWidget {
             deviceId: id,
             placeholder: placeholder,
             expanded: expanded,
+            onAspectRatio: onVideoAspectRatio,
             onExpand: onExpand,
           );
   }

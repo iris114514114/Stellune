@@ -113,6 +113,7 @@ class _TrackpadViewState extends State<TrackpadView>
   TrackpadEngine? _engine;
   late final Ticker _ticker;
   final _videoKey = GlobalKey();
+  final _videoAspectRatio = ValueNotifier<double?>(null);
   bool _magnified = false;
   Duration _last = Duration.zero;
   Duration _elapsed = Duration.zero;
@@ -187,6 +188,7 @@ class _TrackpadViewState extends State<TrackpadView>
   @override
   void didUpdateWidget(TrackpadView old) {
     super.didUpdateWidget(old);
+    if (old.host.id != widget.host.id) _videoAspectRatio.value = null;
     if (!widget.desktopExpanded || old.host.id != widget.host.id) _magnified = false;
     if (old.model != widget.model) {
       old.model.removeListener(_onModel);
@@ -413,6 +415,7 @@ class _TrackpadViewState extends State<TrackpadView>
 
   @override
   void dispose() {
+    _videoAspectRatio.dispose();
     widget.model.removeListener(_onModel);
     if (_lrDown != null) _s.control.button(_lrDown!, false);
     _engine?.dispose(); // releases a held drag
@@ -438,6 +441,8 @@ class _TrackpadViewState extends State<TrackpadView>
       onStep: widget.onSwitchHost,
       deviceId: _s.control.deviceId,
       videoKey: _videoKey,
+      onVideoAspectRatio: (ratio) => _videoAspectRatio.value = ratio,
+      compactPortrait: expanded && !horizontal,
       expanded: expanded,
       magnified: expanded && _magnified,
       onExpand: expanded ? null : widget.onExpandDesktop,
@@ -463,7 +468,10 @@ class _TrackpadViewState extends State<TrackpadView>
                 duration: duration,
                 curve: Curves.easeOutCubic,
                 child: expanded
-                    ? SizedBox(height: stageHeight, child: stage)
+                    ? ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: stageHeight),
+                        child: stage,
+                      )
                     : stage,
               ),
             const SizedBox(width: 10, height: 10),
@@ -506,6 +514,7 @@ class _TrackpadViewState extends State<TrackpadView>
           blurBackdrop: false,
           padding: const EdgeInsets.all(7),
           child: Column(
+            mainAxisSize: horizontal ? MainAxisSize.max : MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
@@ -594,7 +603,22 @@ class _TrackpadViewState extends State<TrackpadView>
                 ],
               ),
               const SizedBox(height: 7),
-              Expanded(child: RepaintBoundary(child: preview)),
+              if (horizontal)
+                Expanded(child: RepaintBoundary(child: preview))
+              else
+                Flexible(
+                  child: ValueListenableBuilder<double?>(
+                    valueListenable: _videoAspectRatio,
+                    child: RepaintBoundary(child: preview),
+                    builder: (_, ratio, child) => Center(
+                      heightFactor: 1,
+                      child: AspectRatio(
+                        aspectRatio: ratio ?? 16 / 9,
+                        child: child,
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
