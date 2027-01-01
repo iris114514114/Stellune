@@ -20,7 +20,7 @@ pub(crate) struct Screen {
 }
 
 impl Screen {
-    pub fn new() -> Result<Self> {
+    pub fn new(bounds: (u32, u32)) -> Result<Self> {
         unsafe {
             let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
             let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
@@ -38,7 +38,7 @@ impl Screen {
                     };
                     let desc = output.GetDesc()?;
                     if desc.AttachedToDesktop.as_bool() && desc.Monitor == primary {
-                        return Self::open(&adapter, &output.cast()?);
+                        return Self::open(&adapter, &output.cast()?, bounds);
                     }
                 }
             }
@@ -46,7 +46,7 @@ impl Screen {
         bail!("primary screen unavailable")
     }
 
-    unsafe fn open(adapter: &IDXGIAdapter1, output: &IDXGIOutput1) -> Result<Self> {
+    unsafe fn open(adapter: &IDXGIAdapter1, output: &IDXGIOutput1, bounds: (u32, u32)) -> Result<Self> {
         let mut device = None;
         let mut context = None;
         D3D11CreateDevice(
@@ -80,8 +80,8 @@ impl Screen {
             DXGI_MODE_ROTATION_ROTATE90 | DXGI_MODE_ROTATION_ROTATE270 => (height, width),
             _ => (width, height),
         };
-        let scale = (640.0 / f64::from(display_width))
-            .min(360.0 / f64::from(display_height)).min(1.0);
+        let scale = (f64::from(bounds.0) / f64::from(display_width))
+            .min(f64::from(bounds.1) / f64::from(display_height)).min(1.0);
         Ok(Self {
             duplication, context, staging: staging.context("creating desktop staging texture")?,
             source_width: width as usize,
@@ -133,15 +133,21 @@ impl Screen {
         let (width, height) = (self.width, self.height);
         let (source_width, source_height) = (self.source_width, self.source_height);
         let (luma, chroma) = output.split_at_mut(width * height);
+        let columns: Vec<_> = (0..width).map(|x| match self.rotation {
+            DXGI_MODE_ROTATION_ROTATE90 => (source_height - 1 - x * source_height / width) * stride,
+            DXGI_MODE_ROTATION_ROTATE180 => (source_width - 1 - x * source_width / width) * 4,
+            DXGI_MODE_ROTATION_ROTATE270 => (x * source_height / width) * stride,
+            _ => (x * source_width / width) * 4,
+        }).collect();
         for y in 0..height {
-            for x in 0..width {
-                let (sx, sy) = match self.rotation {
-                    DXGI_MODE_ROTATION_ROTATE90 => (y * source_width / height, source_height - 1 - x * source_height / width),
-                    DXGI_MODE_ROTATION_ROTATE180 => (source_width - 1 - x * source_width / width, source_height - 1 - y * source_height / height),
-                    DXGI_MODE_ROTATION_ROTATE270 => (source_width - 1 - y * source_width / height, x * source_height / width),
-                    _ => (x * source_width / width, y * source_height / height),
-                };
-                let pixel = sy * stride + sx * 4;
+            let row = match self.rotation {
+                DXGI_MODE_ROTATION_ROTATE90 => (y * source_width / height) * 4,
+                DXGI_MODE_ROTATION_ROTATE180 => (source_height - 1 - y * source_height / height) * stride,
+                DXGI_MODE_ROTATION_ROTATE270 => (source_width - 1 - y * source_width / height) * 4,
+                _ => (y * source_height / height) * stride,
+            };
+            for (x, column) in columns.iter().enumerate() {
+                let pixel = row + column;
                 let (b, g, r) = (i32::from(bgra[pixel]), i32::from(bgra[pixel + 1]), i32::from(bgra[pixel + 2]));
                 let level = (66 * r + 129 * g + 25 * b + 128) >> 8;
                 // Slightly lower preview midtones while retaining SDR black and white.

@@ -99,8 +99,8 @@ private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
         }
         guard copied == noErr else { return false }
         var timing = CMSampleTimingInfo(
-            duration: CMTime(value: 1, timescale: 15),
-            presentationTimeStamp: CMTime(value: timestamp, timescale: 15),
+            duration: .invalid,
+            presentationTimeStamp: CMTime(value: timestamp, timescale: 60),
             decodeTimeStamp: .invalid
         )
         timestamp += 1

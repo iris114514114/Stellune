@@ -17,10 +17,26 @@ use windows::Win32::System::Com::*;
 
 use crate::{app::App, protocol::{DeviceId, SessionKey}, screen_capture::Screen};
 
-const FPS: u32 = 15;
-const MAX_FRAME: usize = 512 * 1024;
+const MAX_FRAME: usize = 2 * 1024 * 1024;
 const KEY_CONTEXT: &[u8] = b"stellune/preview/video/v1";
 static PREVIEW: Semaphore = Semaphore::const_new(1);
+
+pub(crate) struct Profile {
+    bounds: (u32, u32),
+    fps: u32,
+}
+
+impl Profile {
+    pub(crate) fn from_request(request: &serde_json::Value) -> Self {
+        match (request["width"].as_u64(), request["height"].as_u64(), request["fps"].as_u64()) {
+            (Some(width), Some(height), Some(60)) => Self {
+                bounds: (width.clamp(64, 1920) as u32, height.clamp(64, 1920) as u32),
+                fps: 60,
+            },
+            _ => Self { bounds: (640, 360), fps: 15 },
+        }
+    }
+}
 
 pub(crate) fn stream(
     socket: &mut TcpStream,
@@ -29,29 +45,41 @@ pub(crate) fn stream(
     pairing_key: &SessionKey,
     client: [u8; 32],
     server: [u8; 32],
+    profile: Profile,
 ) -> Result<()> {
-    let _permit = PREVIEW.try_acquire().context("desktop preview is already in use")?;
+    // Rotation can reconnect before the previous TCP stream notices closure.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let _permit = loop {
+        match PREVIEW.try_acquire() {
+            Ok(permit) => break permit,
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            Err(error) => return Err(error).context("desktop preview is already in use"),
+        }
+    };
     let mut key = [0; 32];
     Hkdf::<Sha256>::new(Some(&[client, server].concat()), pairing_key)
         .expand(KEY_CONTEXT, &mut key).expect("valid key length");
     let cipher = ChaCha20Poly1305::new((&key).into());
     socket.set_write_timeout(Some(Duration::from_secs(2)))?;
     let _platform = MediaFoundation::start()?;
-    let mut capture = Screen::new()?;
-    let encoder = Encoder::new(capture.width as u32, capture.height as u32)?;
+    let mut capture = Screen::new(profile.bounds)?;
+    let encoder = Encoder::new(capture.width as u32, capture.height as u32, profile.fps)?;
     let mut pixels = vec![0; capture.width * capture.height * 3 / 2];
-    let interval = Duration::from_nanos(1_000_000_000 / u64::from(FPS));
+    let interval = Duration::from_nanos(1_000_000_000 / u64::from(profile.fps));
     let mut frame = 0u64;
     let mut sequence = 0u64;
+    let mut first_frame_deadline = Some(Instant::now() + Duration::from_secs(2));
     loop {
         let start = Instant::now();
         if !app.lookup(&device).is_some_and(|(key, _)| &key == pairing_key) {
             break;
         }
         if !capture.read_nv12(&mut pixels)? {
+            ensure!(first_frame_deadline.is_some_and(|deadline| start < deadline), "desktop frame unavailable");
             std::thread::sleep(interval.saturating_sub(start.elapsed()));
             continue;
         }
+        first_frame_deadline = None;
         encoder.push(&pixels, frame)?;
         frame += 1;
         while let Some(access_unit) = encoder.next()? {
@@ -98,22 +126,23 @@ impl Drop for MediaFoundation {
 struct Encoder {
     transform: IMFTransform,
     output: MFT_OUTPUT_STREAM_INFO,
+    sample_duration: i64,
 }
 
 impl Encoder {
-    fn new(width: u32, height: u32) -> Result<Self> {
+    fn new(width: u32, height: u32, fps: u32) -> Result<Self> {
         unsafe {
             let transform: IMFTransform = CoCreateInstance(&CMSH264EncoderMFT, None, CLSCTX_INPROC_SERVER)?;
             if let Ok(codec) = transform.cast::<ICodecAPI>() {
                 let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
-                let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(FPS));
+                let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(fps));
             }
             let media_type = |format: &GUID| -> Result<IMFMediaType> {
                 let media = MFCreateMediaType()?;
                 media.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
                 media.SetGUID(&MF_MT_SUBTYPE, format)?;
                 media.SetUINT64(&MF_MT_FRAME_SIZE, (u64::from(width) << 32) | u64::from(height))?;
-                media.SetUINT64(&MF_MT_FRAME_RATE, (u64::from(FPS) << 32) | 1)?;
+                media.SetUINT64(&MF_MT_FRAME_RATE, (u64::from(fps) << 32) | 1)?;
                 media.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1u64 << 32) | 1)?;
                 media.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
                 media.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
@@ -121,7 +150,8 @@ impl Encoder {
                 Ok(media)
             };
             let output = media_type(&MFVideoFormat_H264)?;
-            output.SetUINT32(&MF_MT_AVG_BITRATE, 480_000)?;
+            let bitrate = (width * height * fps / 12).clamp(480_000, 12_000_000);
+            output.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
             output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Base.0 as u32)?;
             transform.SetOutputType(0, &output, 0)?;
             let input = media_type(&MFVideoFormat_NV12)?;
@@ -130,7 +160,7 @@ impl Encoder {
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             let output = transform.GetOutputStreamInfo(0)?;
-            Ok(Self { transform, output })
+            Ok(Self { transform, output, sample_duration: 10_000_000 / i64::from(fps) })
         }
     }
 
@@ -144,7 +174,7 @@ impl Encoder {
             buffer.SetCurrentLength(pixels.len() as u32)?;
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer)?;
-            let duration = 10_000_000 / i64::from(FPS);
+            let duration = self.sample_duration;
             sample.SetSampleTime(index as i64 * duration)?;
             sample.SetSampleDuration(duration)?;
             self.transform.ProcessInput(0, &sample, 0)?;
@@ -158,7 +188,7 @@ impl Encoder {
                 None
             } else {
                 let sample = MFCreateSample()?;
-                let buffer = MFCreateMemoryBuffer(self.output.cbSize.max(MAX_FRAME as u32))?;
+                let buffer = MFCreateMemoryBuffer(self.output.cbSize.max(512 * 1024))?;
                 sample.AddBuffer(&buffer)?;
                 Some(sample)
             };
@@ -194,21 +224,24 @@ mod tests {
     #[test]
     fn preview_encoder_produces_annex_b_parameter_sets_and_idr() {
         let _platform = MediaFoundation::start().unwrap();
-        let encoder = Encoder::new(640, 360).unwrap();
-        let mut nv12 = vec![128; 640 * 360 * 3 / 2];
-        nv12[..640 * 360].fill(40);
-        let mut nals = Vec::new();
-        for frame in 0..u64::from(FPS) {
-            encoder.push(&nv12, frame).unwrap();
-            while let Some(unit) = encoder.next().unwrap() {
-                nals.extend(unit.windows(4).filter_map(|part| {
-                    (part[..3] == [0, 0, 1]).then_some(part[3] & 31)
-                }));
+        for (width, height, fps) in [(640, 360, 15), (1600, 1000, 60)] {
+            let encoder = Encoder::new(width, height, fps).unwrap();
+            let plane = (width * height) as usize;
+            let mut nv12 = vec![128; plane * 3 / 2];
+            let mut nals = Vec::new();
+            for frame in 0..15 {
+                nv12[..plane].fill(40 + frame as u8);
+                encoder.push(&nv12, frame).unwrap();
+                while let Some(unit) = encoder.next().unwrap() {
+                    nals.extend(unit.windows(4).filter_map(|part| {
+                        (part[..3] == [0, 0, 1]).then_some(part[3] & 31)
+                    }));
+                }
             }
+            assert!(nals.contains(&7), "missing SPS");
+            assert!(nals.contains(&8), "missing PPS");
+            assert!(nals.contains(&5), "missing IDR");
+            assert!(nals.contains(&1), "missing inter frame");
         }
-        assert!(nals.contains(&7), "missing SPS");
-        assert!(nals.contains(&8), "missing PPS");
-        assert!(nals.contains(&5), "missing IDR");
-        assert!(nals.contains(&1), "missing inter frame");
     }
 }

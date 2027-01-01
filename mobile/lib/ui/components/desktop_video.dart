@@ -31,7 +31,10 @@ class DesktopVideo extends StatefulWidget {
 class _DesktopVideoState extends State<DesktopVideo>
     with WidgetsBindingObserver {
   ScreenVideo? _video;
+  bool _requested = false;
   bool _showing = false;
+  Timer? _resizeTimer;
+  (int, int)? _pendingSize;
 
   @override
   void initState() {
@@ -56,30 +59,60 @@ class _DesktopVideoState extends State<DesktopVideo>
         !listEquals(host.key, old.host.key)) {
       _stop();
     }
-    if (widget.expanded && !old.expanded && _video == null && _canPlay) {
-      _video = ScreenVideo(widget.host, widget.deviceId);
+    if (widget.expanded && !old.expanded && _canPlay) {
+      _requested = true;
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && _video != null) setState(_stop);
+    if (state != AppLifecycleState.resumed && _requested) setState(_stop);
   }
 
   void _stop() {
+    _resizeTimer?.cancel();
+    _resizeTimer = null;
+    _requested = false;
     _video?.close();
     _video = null;
     _showing = false;
   }
 
   void _toggle() {
-    if (_video != null) {
+    if (_requested) {
       if (!widget.expanded) setState(_stop);
     } else if (!_canPlay) {
       _notice('Connect over Wi-Fi or Tailscale to view the desktop.');
     } else {
-      setState(() => _video = ScreenVideo(widget.host, widget.deviceId));
+      setState(() => _requested = true);
     }
+  }
+
+  void _matchVideoSize(BoxConstraints constraints, double pixelRatio) {
+    if (!_requested) return;
+    final size = widget.expanded
+        ? (
+            (constraints.maxWidth * pixelRatio).floor().clamp(64, 1920),
+            (constraints.maxHeight * pixelRatio).floor().clamp(64, 1920),
+          )
+        : null;
+    if (_video != null && _video!.size == size) {
+      _resizeTimer?.cancel();
+      _resizeTimer = null;
+      return;
+    }
+    if (_resizeTimer != null && _pendingSize == size) return;
+    _resizeTimer?.cancel();
+    _pendingSize = size;
+    _resizeTimer = Timer(const Duration(milliseconds: 120), () {
+      _resizeTimer = null;
+      if (!mounted || !_requested) return;
+      setState(() {
+        _video?.close();
+        _video = ScreenVideo(widget.host, widget.deviceId, size: size);
+        _showing = false;
+      });
+    });
   }
 
   bool get _canPlay =>
@@ -155,10 +188,18 @@ class _DesktopVideoState extends State<DesktopVideo>
         ],
       );
     }
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(builder: (context, constraints) {
+      _matchVideoSize(constraints, pixelRatio);
+      return _picture();
+    });
+  }
+
+  Widget _picture() {
     final video = _video;
     return Semantics(
-      button: video == null || !widget.expanded,
-      label: video == null
+      button: !_requested || !widget.expanded,
+      label: !_requested
           ? 'Play desktop video'
           : widget.expanded
               ? 'Desktop video'
@@ -166,21 +207,22 @@ class _DesktopVideoState extends State<DesktopVideo>
       hint: widget.onExpand != null ? 'Touch and hold to enlarge' : null,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: video == null || !widget.expanded ? _toggle : null,
+        onTap: !_requested || !widget.expanded ? _toggle : null,
         onLongPress: widget.onExpand == null ? null : _expand,
-        child: video == null
+        child: !_requested
             ? widget.placeholder
             : Stack(
                 fit: StackFit.expand,
                 children: [
-                  IgnorePointer(
-                    child: UiKitView(
-                      key: ObjectKey(video),
-                      viewType: 'app.airwand/desktop-video',
-                      onPlatformViewCreated: (id) =>
-                          unawaited(_play(video, id)),
+                  if (video != null)
+                    IgnorePointer(
+                      child: UiKitView(
+                        key: ObjectKey(video),
+                        viewType: 'app.airwand/desktop-video',
+                        onPlatformViewCreated: (id) =>
+                            unawaited(_play(video, id)),
+                      ),
                     ),
-                  ),
                   if (!_showing)
                     const Center(
                       child: SizedBox.square(

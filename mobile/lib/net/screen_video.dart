@@ -10,12 +10,13 @@ import 'protocol.dart';
 
 /// One authenticated video stream. Closing it also stops capture on Windows.
 class ScreenVideo {
-  ScreenVideo(this.host, this.deviceId);
+  ScreenVideo(this.host, this.deviceId, {this.size});
 
   final PairedHost host;
   final Uint8List deviceId;
+  final (int, int)? size;
   static const _timeout = Duration(seconds: 5);
-  static const _maxFrame = 512 * 1024;
+  static const _maxFrame = 2 * 1024 * 1024;
   Socket? _socket;
   bool _closed = false;
 
@@ -47,7 +48,15 @@ class ScreenVideo {
       )) as Map<String, dynamic>;
       final server = base64Decode(challenge['nonce'] as String);
       if (server.length != 32) throw const FormatException('Invalid challenge');
-      const request = '{"kind":"preview"}';
+      final dimensions = size;
+      final request = jsonEncode({
+        'kind': 'preview',
+        if (dimensions != null) ...{
+          'width': dimensions.$1,
+          'height': dimensions.$2,
+          'fps': 60,
+        },
+      });
       final pairedKey = SecretKey(host.key);
       final hmac = Hmac.sha256();
       final mac = await hmac.calculateMac([
