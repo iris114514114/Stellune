@@ -2,6 +2,7 @@
 // last-known address, and which one is active.
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
@@ -9,6 +10,7 @@ import 'package:flutter/foundation.dart'
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'protocol.dart';
+import 'remote_link.dart' show isTailscaleAddress;
 
 @immutable
 class PairedHost {
@@ -245,6 +247,15 @@ class HostStore extends ChangeNotifier {
     final i = _hosts.indexWhere((h) => h.id == id);
     if (i < 0) return;
     final old = _hosts[i];
+    final savedIp = InternetAddress.tryParse(old.address);
+    final savedTailscale = (savedIp != null && isTailscaleAddress(savedIp)) ||
+        old.address.toLowerCase().replaceFirst(RegExp(r'\.$'), '').endsWith('.ts.net');
+    // An mDNS/broadcast announcement only describes the local route. Keep
+    // the cross-network address and its port when the PC comes back online.
+    if (savedTailscale) {
+      address = null;
+      port = null;
+    }
     if ((address == null || address == old.address) &&
         (port == null || port == old.port) &&
         (os == null || os == old.os)) {

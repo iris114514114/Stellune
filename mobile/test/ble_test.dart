@@ -7,6 +7,29 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('LAN rediscovery after a restart preserves the saved Tailscale endpoint',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final host = PairedHost(
+      id: 'b' * 32,
+      name: 'PC',
+      os: HostOs.windows,
+      address: '100.101.102.103',
+      port: 47822,
+      key: Uint8List(32),
+      pairedAt: DateTime.utc(2027),
+    );
+    await HostStore(prefs).upsert(host);
+    await HostStore(prefs).updateEndpoint(
+      host.id, address: '192.168.1.50', port: Proto.port,
+    );
+    final restored = HostStore(prefs).active!;
+    expect(restored.address, host.address);
+    expect(restored.port, host.port);
+    expect(restored.key, host.key);
+  });
+
   test('BLE handles both channels, short writes and wrapping fragment indices',
       () {
     for (final pairing in [true, false]) {
