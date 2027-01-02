@@ -188,6 +188,9 @@ class HostPill extends StatelessWidget {
                                     .mono(9)
                                     .copyWith(color: P.text2, height: 1),
                               ),
+                              if (onNetworkTap != null)
+                                const Icon(Icons.expand_more_rounded,
+                                    color: P.text2, size: 14),
                             ],
                           ),
                         ))),

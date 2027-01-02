@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// User preferences, persisted in shared_preferences.
@@ -14,7 +14,6 @@ class AppSettings extends ChangeNotifier {
     _padStrength = (_prefs.getInt(_kStrength) ?? 2).clamp(0, 2);
     _scrollTicks = _prefs.getBool(_kTicks) ?? true;
     _tapToClick = _prefs.getBool(_kTap) ?? true;
-    _themeMode = _parseTheme(_prefs.getString(_kTheme));
     _language = _prefs.getString(_kLanguage) == 'zh' ? 'zh' : 'en';
     _deviceName = _prefs.getString(_kName) ?? _defaultDeviceName();
   }
@@ -32,7 +31,6 @@ class AppSettings extends ChangeNotifier {
   static const String _kStrength = 'orbit.padStrength';
   static const String _kTicks = 'orbit.scrollTicks';
   static const String _kTap = 'orbit.tapToClick';
-  static const String _kTheme = 'orbit.theme';
   static const String _kLanguage = 'orbit.language';
   static const String _kName = 'orbit.deviceName';
 
@@ -46,7 +44,6 @@ class AppSettings extends ChangeNotifier {
   late int _padStrength;
   late bool _scrollTicks;
   late bool _tapToClick;
-  late ThemeMode _themeMode;
   late String _language;
   String get language => _language;
 
@@ -66,7 +63,6 @@ class AppSettings extends ChangeNotifier {
   int get padStrength => _padStrength;
   bool get scrollTicks => _scrollTicks;
   bool get tapToClick => _tapToClick;
-  ThemeMode get themeMode => _themeMode;
   String get deviceName => _deviceName;
 
   set pointerSpeed(double v) {
@@ -117,29 +113,11 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
-  set themeMode(ThemeMode v) {
-    _themeMode = v;
-    _prefs.setString(_kTheme, v.name);
-    notifyListeners();
-  }
-
   set deviceName(String v) {
     final t = v.trim();
     _deviceName = t.isEmpty ? _defaultDeviceName() : t;
     _prefs.setString(_kName, _deviceName);
     notifyListeners();
-  }
-
-  static ThemeMode _parseTheme(String? s) {
-    switch (s) {
-      case 'light':
-        return ThemeMode.light;
-      case 'system':
-        return ThemeMode.system;
-      default:
-        // Dark is the hero theme.
-        return ThemeMode.dark;
-    }
   }
 
   static String _defaultDeviceName() {

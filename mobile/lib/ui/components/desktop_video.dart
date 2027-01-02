@@ -17,6 +17,7 @@ class DesktopVideo extends StatefulWidget {
     required this.placeholder,
     this.expanded = false,
     this.magnified = false,
+    required this.legacyMagnify,
     this.onExpand,
     this.onAspectRatio,
   });
@@ -26,10 +27,39 @@ class DesktopVideo extends StatefulWidget {
   final Widget placeholder;
   final bool expanded;
   final bool magnified;
+  final Widget Function(Widget) legacyMagnify;
   final VoidCallback? onExpand;
   final ValueChanged<double>? onAspectRatio;
 
   static const magnification = 2.0;
+
+  static Widget zoomViewport({
+    required Widget child,
+    required Size viewport,
+    required Size desktop,
+    required Offset cursor,
+    bool drawCursor = false,
+  }) {
+    final fitted = applyBoxFit(BoxFit.contain, desktop, viewport).destination;
+    final offset = Offset(
+      (.5 - cursor.dx).clamp(-.25, .25) * fitted.width * magnification,
+      (.5 - cursor.dy).clamp(-.25, .25) * fitted.height * magnification,
+    );
+    return ClipRect(
+      child: Transform.translate(
+        offset: offset,
+        child: Transform.scale(
+          scale: magnification,
+          child: drawCursor
+              ? CustomPaint(
+                  foregroundPainter: _VideoCursor(fitted, cursor),
+                  child: child,
+                )
+              : child,
+        ),
+      ),
+    );
+  }
 
   @override
   State<DesktopVideo> createState() => _DesktopVideoState();
@@ -46,6 +76,8 @@ class _DesktopVideoState extends State<DesktopVideo>
   DateTime? _resizeAfter;
   Object _surface = Object();
   int? _viewId;
+  double _aspectRatio = 16 / 10;
+  final _framePointer = ValueNotifier<(int, int)?>(null);
 
   @override
   void initState() {
@@ -95,6 +127,7 @@ class _DesktopVideoState extends State<DesktopVideo>
     _video?.close();
     _video = null;
     _showing = false;
+    _framePointer.value = null;
   }
 
   void _toggle() {
@@ -172,7 +205,7 @@ class _DesktopVideoState extends State<DesktopVideo>
     try {
       if (replacing) await player.invokeMethod<void>('reset');
       if (video != _video) return;
-      await video.play((frame) async {
+      await video.play((frame, pointer) async {
         final ready = await player
             .invokeMethod<Object>('frame', frame)
             .timeout(const Duration(seconds: 3));
@@ -180,8 +213,10 @@ class _DesktopVideoState extends State<DesktopVideo>
           receivedFrame = true;
           if (mounted && video == _video) {
             if (ready is double && ready.isFinite && ready > 0) {
+              _aspectRatio = ready;
               widget.onAspectRatio?.call(ready);
             }
+            _framePointer.value = pointer;
             if (!_showing) setState(() => _showing = true);
           }
         }
@@ -213,6 +248,7 @@ class _DesktopVideoState extends State<DesktopVideo>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _stop();
+    _framePointer.dispose();
     super.dispose();
   }
 
@@ -269,16 +305,20 @@ class _DesktopVideoState extends State<DesktopVideo>
                 fit: StackFit.expand,
                 children: [
                   if (video != null)
-                    IgnorePointer(
-                      child: UiKitView(
-                        key: ObjectKey(surface),
-                        viewType: 'app.airwand/desktop-video',
-                        onPlatformViewCreated: (id) {
-                          final active = _video;
-                          if (!mounted || active == null || surface != _surface) return;
-                          _viewId = id;
-                          unawaited(_play(active, id));
-                        },
+                    _videoViewport(
+                      IgnorePointer(
+                        child: UiKitView(
+                          key: GlobalObjectKey(surface),
+                          viewType: 'app.airwand/desktop-video',
+                          onPlatformViewCreated: (id) {
+                            final active = _video;
+                            if (!mounted || active == null || surface != _surface) {
+                              return;
+                            }
+                            _viewId = id;
+                            unawaited(_play(active, id));
+                          },
+                        ),
                       ),
                     ),
                   if (!_showing)
@@ -292,6 +332,28 @@ class _DesktopVideoState extends State<DesktopVideo>
                 ],
               ),
       ),
+    );
+  }
+
+  Widget _videoViewport(Widget player) {
+    if (!widget.magnified) return player;
+    return ValueListenableBuilder(
+      valueListenable: _framePointer,
+      child: player,
+      builder: (context, pointer, child) {
+        if (pointer == null) return widget.legacyMagnify(child!);
+        final (x, y) = pointer;
+        final visible = x < 65535 && y < 65535;
+        return LayoutBuilder(
+          builder: (context, box) => DesktopVideo.zoomViewport(
+            child: child!,
+            viewport: box.biggest,
+            desktop: Size(_aspectRatio, 1),
+            cursor: visible ? Offset(x / 65534, y / 65534) : const Offset(.5, .5),
+            drawCursor: visible,
+          ),
+        );
+      },
     );
   }
 
@@ -331,6 +393,41 @@ class _DesktopVideoState extends State<DesktopVideo>
       ],
     );
   }
+}
+
+class _VideoCursor extends CustomPainter {
+  const _VideoCursor(this.desktop, this.position);
+
+  final Size desktop;
+  final Offset position;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final topLeft = Alignment.center.inscribe(desktop, Offset.zero & size).topLeft;
+    final hotspot = topLeft + Offset(position.dx * desktop.width, position.dy * desktop.height);
+    final arrow = Path()
+      ..moveTo(0, 0)
+      ..lineTo(0, 13)
+      ..lineTo(3.6, 9.6)
+      ..lineTo(5.5, 13.8)
+      ..lineTo(7.5, 12.8)
+      ..lineTo(5.6, 8.7)
+      ..lineTo(9.7, 8.7)
+      ..close();
+    canvas.save();
+    canvas.translate(hotspot.dx, hotspot.dy);
+    canvas.drawPath(arrow, Paint()..color = Colors.white);
+    canvas.drawPath(arrow, Paint()
+      ..color = Colors.black
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 1.25);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_VideoCursor oldDelegate) =>
+      desktop != oldDelegate.desktop || position != oldDelegate.position;
 }
 
 class _VideoRequiresWiFi extends StatelessWidget {

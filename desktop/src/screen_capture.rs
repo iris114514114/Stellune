@@ -128,7 +128,7 @@ impl Screen {
 
     /// A timeout on a static desktop reuses the last image. Pointer-only
     /// updates need no GPU readback once we have a desktop image.
-    pub fn read_nv12(&mut self, output: &mut [u8], with_pointer: &mut [u8]) -> Result<bool> {
+    pub fn read_nv12(&mut self, output: &mut [u8], with_pointer: Option<&mut [u8]>) -> Result<bool> {
         unsafe {
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut resource = None;
@@ -164,7 +164,12 @@ impl Screen {
                 self.ready = true;
             }
             if changed || old_pointer != self.pointer {
-                self.pointer_drawn = self.overlay_pointer(output, with_pointer);
+                self.pointer_drawn = with_pointer.is_some_and(|scratch| {
+                    let Some((x, y)) = self.pointer_position() else { return false };
+                    scratch.copy_from_slice(output);
+                    draw_pointer(scratch, self.width, self.height, x, y);
+                    true
+                });
             }
             Ok(self.ready)
         }
@@ -174,8 +179,8 @@ impl Screen {
         if self.pointer_drawn { overlay } else { desktop }
     }
 
-    fn overlay_pointer(&self, desktop: &[u8], scratch: &mut [u8]) -> bool {
-        let Some(pointer) = self.pointer else { return false };
+    pub fn pointer_position(&self) -> Option<(isize, isize)> {
+        let pointer = self.pointer?;
         let rotated = matches!(self.rotation, DXGI_MODE_ROTATION_ROTATE90 | DXGI_MODE_ROTATION_ROTATE270);
         let (display_width, display_height) = if rotated {
             (self.source_height, self.source_width)
@@ -184,10 +189,9 @@ impl Screen {
         };
         let x = pointer.x as isize * self.width as isize / display_width as isize;
         let y = pointer.y as isize * self.height as isize / display_height as isize;
-        if x >= self.width as isize || y >= self.height as isize { return false; }
-        scratch.copy_from_slice(desktop);
-        draw_pointer(scratch, self.width, self.height, x, y);
-        true
+        // DXGI reports positions relative to the captured output.
+        (x >= 0 && y >= 0 && x < self.width as isize && y < self.height as isize)
+            .then_some((x, y))
     }
 
     fn prepare_offsets(&mut self, stride: usize) {

@@ -28,6 +28,7 @@ pub(crate) struct Profile {
     bounds: (u32, u32),
     fps: u32,
     audio: bool,
+    separate_pointer: bool,
 }
 
 impl Profile {
@@ -35,14 +36,16 @@ impl Profile {
         let audio = request["audio"] == true;
         match (request["width"].as_u64(), request["height"].as_u64(), request["fps"].as_u64()) {
             (Some(width), Some(height), Some(60)) => {
-                let (limit, fps) = if request["magnified"] == true { (2560, 30) } else { (1920, 60) };
+                let magnified = request["magnified"] == true;
+                let (limit, fps) = if magnified { (2560, 30) } else { (1920, 60) };
                 Self {
                     bounds: (width.clamp(64, limit) as u32, height.clamp(64, limit) as u32),
                     fps,
                     audio,
+                    separate_pointer: magnified && request["separatePointer"] == true,
                 }
             }
-            _ => Self { bounds: (640, 360), fps: 15, audio },
+            _ => Self { bounds: (640, 360), fps: 15, audio, separate_pointer: false },
         }
     }
 }
@@ -86,7 +89,9 @@ pub(crate) fn stream(
     };
     let mut audio_packet = Vec::with_capacity(9601);
     let mut pixels = vec![0; capture.width * capture.height * 3 / 2];
-    let mut with_pointer = vec![0; pixels.len()];
+    let mut with_pointer = (!profile.separate_pointer).then(|| vec![0; pixels.len()]);
+    let mut video_packet = Vec::new();
+    let mut pointers = std::collections::VecDeque::new();
     let mut pacing = PreviewPacing::new(profile.fps);
     let mut blocked = Duration::ZERO;
     let mut frame = 0u64;
@@ -98,7 +103,7 @@ pub(crate) fn stream(
         if !app.lookup(&device).is_some_and(|(key, _)| &key == pairing_key) {
             break;
         }
-        if !capture.read_nv12(&mut pixels, &mut with_pointer)? {
+        if !capture.read_nv12(&mut pixels, with_pointer.as_deref_mut())? {
             ensure!(first_frame_deadline.is_some_and(|deadline| start < deadline), "desktop frame unavailable");
             std::thread::sleep(interval.saturating_sub(start.elapsed()));
             continue;
@@ -121,11 +126,32 @@ pub(crate) fn stream(
                 }
             }
         }
-        encoder.push(capture.with_pointer(&pixels, &with_pointer), frame)?;
+        let image = with_pointer.as_deref()
+            .map_or(pixels.as_slice(), |overlay| capture.with_pointer(&pixels, overlay));
+        if profile.separate_pointer {
+            let pointer = capture.pointer_position().map(|(x, y)| {
+                let normalize = |value: isize, span| (value as usize * 65_534 / span) as u16;
+                (normalize(x, capture.width), normalize(y, capture.height))
+            }).unwrap_or((u16::MAX, u16::MAX));
+            pointers.push_back(pointer);
+        }
+        encoder.push(image, frame)?;
         frame += 1 << pacing.level;
         while let Some(access_unit) = encoder.next()? {
             let write = Instant::now();
-            if !send_sample(socket, &cipher, &mut sequence, &access_unit)? {
+            let sample = if profile.separate_pointer {
+                let (x, y) = pointers.pop_front().context("preview frame missing pointer metadata")?;
+                // Type 2 adds a pointer position to a pointer-free Annex B frame.
+                video_packet.clear();
+                video_packet.push(2);
+                video_packet.extend_from_slice(&x.to_be_bytes());
+                video_packet.extend_from_slice(&y.to_be_bytes());
+                video_packet.extend_from_slice(&access_unit);
+                video_packet.as_slice()
+            } else {
+                access_unit.as_slice()
+            };
+            if !send_sample(socket, &cipher, &mut sequence, sample)? {
                 return Ok(());
             }
             blocked += write.elapsed();
@@ -364,12 +390,16 @@ mod tests {
         assert_eq!(profile.bounds, (2560, 1600));
         assert_eq!(profile.fps, 30);
         assert!(profile.audio);
+        assert!(!profile.separate_pointer);
 
         let mut request = request;
+        request["separatePointer"] = true.into();
+        assert!(Profile::from_request(&request).separate_pointer);
         request["magnified"] = false.into();
         let profile = Profile::from_request(&request);
         assert_eq!(profile.bounds, (1920, 1600));
         assert_eq!(profile.fps, 60);
+        assert!(!profile.separate_pointer);
     }
 
     #[test]

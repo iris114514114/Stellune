@@ -233,21 +233,6 @@ class _Body extends StatelessWidget {
               ]),
             ),
           ],
-          _Row(
-            label: 'Appearance',
-            trailing: ModeSegmented<ThemeMode>(
-              options: const <(ThemeMode, String)>[
-                (ThemeMode.dark, 'Dark'),
-                (ThemeMode.light, 'Light'),
-                (ThemeMode.system, 'System'),
-              ],
-              value: st.themeMode,
-              onChanged: (v) {
-                s.haptics.selection();
-                st.themeMode = v;
-              },
-            ),
-          ),
         ]),
         const _GroupH('This phone'),
         _Group(children: <Widget>[

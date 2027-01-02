@@ -417,6 +417,7 @@ class ModeSegmented<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     const segW = 68.0;
     final i = math.max(0, options.indexWhere((o) => o.$1 == value));
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
@@ -428,7 +429,7 @@ class ModeSegmented<T> extends StatelessWidget {
         height: 30,
         child: Stack(children: <Widget>[
           AnimatedPositioned(
-            duration: const Duration(milliseconds: 420),
+            duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 420),
             curve: Curves.easeOutBack,
             left: i * segW,
             top: 0,
@@ -448,18 +449,24 @@ class ModeSegmented<T> extends StatelessWidget {
           ),
           Row(children: <Widget>[
             for (final o in options)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onChanged(o.$1),
-                child: SizedBox(
-                  width: segW,
-                  child: Center(
-                    child: AnimatedDefaultTextStyle(
-                      duration: const Duration(milliseconds: 220),
-                      style: uiText(13,
-                          weight: FontWeight.w600,
-                          color: o.$1 == value ? P.text : P.text3),
-                      child: Text(context.tr(o.$2)),
+              Semantics(
+                button: true,
+                selected: o.$1 == value,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onChanged(o.$1),
+                  child: SizedBox(
+                    width: segW,
+                    child: Center(
+                      child: AnimatedDefaultTextStyle(
+                        duration: reduceMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 220),
+                        style: uiText(13,
+                            weight: FontWeight.w600,
+                            color: o.$1 == value ? P.text : P.text3),
+                        child: Text(context.tr(o.$2)),
+                      ),
                     ),
                   ),
                 ),

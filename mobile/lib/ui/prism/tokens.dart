@@ -99,20 +99,6 @@ class P {
       LinearGradient(colors: <Color>[s[0], s[1], s[2]]);
 }
 
-/// Light-theme counterparts (prototype [data-theme="light"]).
-class PLight {
-  PLight._();
-
-  static const Color bg = Color(0xFFF2F2F4);
-  static const Color glass = Color(0x8CFFFFFF);
-  static const Color glassStrong = Color(0xD1FAFAFC);
-  static const Color hair = Color(0x13000000);
-  static const Color hair2 = Color(0x21000000);
-  static const Color text = Color(0xFF0B0B0D);
-  static const Color text2 = Color(0x8F0B0B0D);
-  static const Color text3 = Color(0x610B0B0D);
-}
-
 /// Prism text styles: Instrument Sans for UI, Martian Mono for tiny caps.
 class PT {
   PT._();

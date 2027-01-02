@@ -5,6 +5,7 @@
 
 import '../ui_language.dart';
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,6 +24,7 @@ import 'discovery_screen.dart';
 import 'host_switcher_sheet.dart';
 import 'keys_view.dart';
 import 'media_view.dart';
+import 'mode_kit.dart' show ModeSegmented;
 import 'settings_screen.dart';
 import 'trackpad_view.dart';
 
@@ -283,9 +285,10 @@ class _ControlScreenState extends State<ControlScreen>
       showDragHandle: true,
       useSafeArea: true,
       builder: (_) => ListenableBuilder(
-        listenable: control,
+        listenable: Listenable.merge([control, _s.hosts]),
         builder: (context, _) {
-          final host = control.host;
+          final host = _s.hosts.active;
+          final reduceMotion = MediaQuery.disableAnimationsOf(context);
           final status = switch (control.state) {
             LinkState.idle => 'Idle',
             LinkState.connecting => 'Connecting',
@@ -296,7 +299,6 @@ class _ControlScreenState extends State<ControlScreen>
           final region = control.relayRegion;
           final details = <(String, String)>[
             ('Computer', host?.name ?? '—'),
-            ('Status', status),
             ('Connection', control.route?.label ?? '—'),
             ('Round-trip time', latency == null ? '—' : '$latency ms'),
             if (region != null) ('Relay region', region.toUpperCase()),
@@ -311,6 +313,41 @@ class _ControlScreenState extends State<ControlScreen>
                 children: [
                   Text(context.tr('Network details'), style: PT.display(24)),
                   const SizedBox(height: 12),
+                  if (host != null) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: AnimatedSwitcher(
+                            duration: reduceMotion
+                                ? Duration.zero
+                                : const Duration(milliseconds: 220),
+                            child: Text(
+                              context.tr(status),
+                              key: ValueKey(status),
+                              style: PT.body.copyWith(color: P.text2),
+                            ),
+                          ),
+                        ),
+                        if (Platform.isIOS && !host.isMac)
+                          ModeSegmented<bool>(
+                            options: const [(false, 'Wi-Fi'), (true, 'Bluetooth')],
+                            value: host.useBle,
+                            onChanged: (ble) {
+                              if (ble == host.useBle) return;
+                              _s.haptics.selection();
+                              if (ble ? host.bleId == null : host.address.trim().isEmpty) {
+                                Navigator.of(context).pop();
+                                _openDiscovery(bluetooth: ble);
+                              } else {
+                                unawaited(_s.hosts.upsert(host.copyWith(useBle: ble)));
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   for (final (label, value) in details)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 7),
@@ -328,6 +365,20 @@ class _ControlScreenState extends State<ControlScreen>
                         ],
                       ),
                     ),
+                  if (host != null) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          _s.haptics.selection();
+                          unawaited(control.reconnect(host));
+                        },
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: Text(context.tr('Reconnect')),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -337,11 +388,11 @@ class _ControlScreenState extends State<ControlScreen>
     );
   }
 
-  void _openDiscovery() {
+  void _openDiscovery({bool bluetooth = false}) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) => const DiscoveryScreen(canClose: true),
+        builder: (_) => DiscoveryScreen(canClose: true, bluetooth: bluetooth),
       ),
     );
   }

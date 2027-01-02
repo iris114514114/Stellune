@@ -28,7 +28,7 @@ class ScreenVideo {
   }
 
   Future<void> play(
-    Future<void> Function(Uint8List) onFrame, {
+    Future<void> Function(Uint8List, (int, int)?) onFrame, {
     required Future<void> Function(Uint8List) onAudio,
   }) async {
     final socket =
@@ -60,7 +60,10 @@ class ScreenVideo {
           'width': dimensions.$1,
           'height': dimensions.$2,
           'fps': 60,
-          if (magnified) 'magnified': true,
+          if (magnified) ...{
+            'magnified': true,
+            'separatePointer': true,
+          },
         },
       });
       final pairedKey = SecretKey(host.key);
@@ -104,8 +107,17 @@ class ScreenVideo {
         final sample = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
         if (sample.isNotEmpty && sample[0] == 1) {
           await onAudio(Uint8List.sublistView(sample, 1));
+        } else if (magnified && sample.isNotEmpty && sample[0] == 2) {
+          if (sample.length <= 5) {
+            throw const FormatException('Invalid preview pointer frame');
+          }
+          final pointer = ByteData.sublistView(sample, 1, 5);
+          await onFrame(
+            Uint8List.sublistView(sample, 5),
+            (pointer.getUint16(0), pointer.getUint16(2)),
+          );
         } else {
-          await onFrame(sample);
+          await onFrame(sample, null);
         }
       }
     } finally {

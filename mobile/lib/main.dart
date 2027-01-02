@@ -37,23 +37,17 @@ class AirWandApp extends StatelessWidget {
           title: '星汐',
           initialRoute: '/',
           debugShowCheckedModeBanner: false,
-          theme: PrismTheme.light(),
-          darkTheme: PrismTheme.dark(),
-          // Dark is the hero theme (AppSettings defaults to ThemeMode.dark).
-          themeMode: services.settings.themeMode,
-          builder: (context, child) {
-            final b = Theme.of(context).brightness;
-            return UiLanguage(
-              code: services.settings.language,
-              child: AnnotatedRegion<SystemUiOverlayStyle>(
-                value: PrismTheme.overlayFor(b),
-                child: ColoredBox(
-                  color: b == Brightness.dark ? P.bg : PLight.bg,
-                  child: child ?? const SizedBox.shrink(),
-                ),
+          theme: PrismTheme.dark(),
+          builder: (context, child) => UiLanguage(
+            code: services.settings.language,
+            child: AnnotatedRegion<SystemUiOverlayStyle>(
+              value: PrismTheme.overlay,
+              child: ColoredBox(
+                color: P.bg,
+                child: child ?? const SizedBox.shrink(),
               ),
-            );
-          },
+            ),
+          ),
           home: const RootGate(),
         ),
       ),

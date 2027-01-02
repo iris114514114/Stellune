@@ -209,7 +209,7 @@ class RemotePreview extends StatelessWidget {
             color: Colors.black,
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: compactPortrait ? 0 : 7),
-              child: _expandedPicture(),
+              child: _picture(),
             ),
           ),
         ),
@@ -305,28 +305,18 @@ class RemotePreview extends StatelessWidget {
     );
   }
 
-  Widget _expandedPicture() {
-    final video = _picture();
-    if (!magnified) return video;
+  Widget _legacyMagnify(Widget video) {
     return LayoutBuilder(
       builder: (context, box) => ListenableBuilder(
         listenable: model,
         child: video,
         builder: (_, child) {
-          const zoom = DesktopVideo.magnification;
-          final fitted = applyBoxFit(
-            BoxFit.contain, model.display, Size(box.maxWidth, box.maxHeight),
-          ).destination;
           final cursor = model.onPrimaryDisplay ? model.cursor : model.display.center(Offset.zero);
-          final offset = Offset(
-            (.5 - cursor.dx / model.display.width).clamp(-.25, .25) * fitted.width * zoom,
-            (.5 - cursor.dy / model.display.height).clamp(-.25, .25) * fitted.height * zoom,
-          );
-          return ClipRect(
-            child: Transform.translate(
-              offset: offset,
-              child: Transform.scale(scale: zoom, child: child),
-            ),
+          return DesktopVideo.zoomViewport(
+            child: child!,
+            viewport: box.biggest,
+            desktop: model.display,
+            cursor: Offset(cursor.dx / model.display.width, cursor.dy / model.display.height),
           );
         },
       ),
@@ -337,7 +327,7 @@ class RemotePreview extends StatelessWidget {
     final placeholder = _MiniScreen(model: model, isMac: host.isMac, spectrum: spectrum);
     final id = deviceId;
     return id == null
-        ? placeholder
+        ? (magnified ? _legacyMagnify(placeholder) : placeholder)
         : DesktopVideo(
             key: videoKey,
             host: host,
@@ -345,6 +335,7 @@ class RemotePreview extends StatelessWidget {
             placeholder: placeholder,
             expanded: expanded,
             magnified: magnified,
+            legacyMagnify: _legacyMagnify,
             onAspectRatio: onVideoAspectRatio,
             onExpand: onExpand,
           );
