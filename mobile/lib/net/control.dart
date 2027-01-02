@@ -55,7 +55,6 @@ class ControlClient extends ChangeNotifier {
   BleLink? _ble;
   DirectControlLink? _direct;
   bool _directReady = false;
-  bool _retriedDirect = false;
   RemoteSignaling? _remote;
   bool _checkingRoute = false;
   int _nextRouteCheckUs = 0;
@@ -151,7 +150,6 @@ class ControlClient extends ChangeNotifier {
     _closeBle();
     _closeDirect();
     _retireSocket();
-    _retriedDirect = recovery;
     _route = host.useBle ? ControlRoute.bluetooth : ControlRoute.network;
     _relayRegion = null;
     _host = host;
@@ -554,8 +552,7 @@ class ControlClient extends ChangeNotifier {
       _checkLiveness();
       final host = _host;
       if (_state == LinkState.lost && _directReady && host != null) {
-        unawaited(_connect(host, recovery: true,
-            tryDirect: _lastPongUs != null && !_retriedDirect));
+        unawaited(_connect(host, recovery: true, tryDirect: false));
         return;
       }
       if (_state == LinkState.lost && _host?.useBle == false &&
@@ -628,6 +625,7 @@ class ControlClient extends ChangeNotifier {
     _chain = _chain.then((_) async {
       try {
         if (link != null && (link.closed || (link != _ble && type != MsgType.bye))) return;
+        if (direct != null && direct != _direct && type != MsgType.bye) return;
         final packet = await sealPacket(
           deviceId: deviceId,
           key: key,
@@ -660,6 +658,10 @@ class ControlClient extends ChangeNotifier {
         }
       } catch (e) {
         if (link != null) _lostBle(link);
+        if (direct != null && direct == _direct && session == _session &&
+            !_suspended && !_disposed && type != MsgType.bye) {
+          unawaited(_connect(host, recovery: true, tryDirect: false));
+        }
         debugPrint('AirWand send failed: $e');
       }
     });

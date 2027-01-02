@@ -10,11 +10,12 @@ import 'protocol.dart';
 
 /// One authenticated video stream. Closing it also stops capture on Windows.
 class ScreenVideo {
-  ScreenVideo(this.host, this.deviceId, {this.size});
+  ScreenVideo(this.host, this.deviceId, {this.size, this.magnified = false});
 
   final PairedHost host;
   final Uint8List deviceId;
   final (int, int)? size;
+  final bool magnified;
   static const _timeout = Duration(seconds: 5);
   static const _maxFrame = 2 * 1024 * 1024;
   Socket? _socket;
@@ -26,7 +27,10 @@ class ScreenVideo {
     _socket = null;
   }
 
-  Future<void> play(Future<void> Function(Uint8List) onFrame) async {
+  Future<void> play(
+    Future<void> Function(Uint8List) onFrame, {
+    required Future<void> Function(Uint8List) onAudio,
+  }) async {
     final socket =
         await Socket.connect(host.address, host.port, timeout: _timeout);
     if (_closed) {
@@ -51,10 +55,12 @@ class ScreenVideo {
       final dimensions = size;
       final request = jsonEncode({
         'kind': 'preview',
+        'audio': true,
         if (dimensions != null) ...{
           'width': dimensions.$1,
           'height': dimensions.$2,
           'fps': 60,
+          if (magnified) 'magnified': true,
         },
       });
       final pairedKey = SecretKey(host.key);
@@ -94,8 +100,12 @@ class ScreenVideo {
           ),
           secretKey: key,
         );
-        if (!_closed) {
-          await onFrame(bytes is Uint8List ? bytes : Uint8List.fromList(bytes));
+        if (_closed) break;
+        final sample = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+        if (sample.isNotEmpty && sample[0] == 1) {
+          await onAudio(Uint8List.sublistView(sample, 1));
+        } else {
+          await onFrame(sample);
         }
       }
     } finally {

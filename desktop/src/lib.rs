@@ -25,6 +25,8 @@ mod remote;
 mod screen_video;
 #[cfg(windows)]
 mod screen_capture;
+#[cfg(windows)]
+mod screen_audio;
 mod smoother;
 mod tray;
 

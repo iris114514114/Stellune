@@ -108,7 +108,7 @@ class _FingerLight {
 enum _Badge { none, dragging, locked }
 
 class _TrackpadViewState extends State<TrackpadView>
-    with SingleTickerProviderStateMixin {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late AirWandServices _s;
   TrackpadEngine? _engine;
   late final Ticker _ticker;
@@ -132,6 +132,7 @@ class _TrackpadViewState extends State<TrackpadView>
   void initState() {
     super.initState();
     _ticker = createTicker(_tick);
+    WidgetsBinding.instance.addObserver(this);
     widget.model.addListener(_onModel);
   }
 
@@ -194,6 +195,28 @@ class _TrackpadViewState extends State<TrackpadView>
       old.model.removeListener(_onModel);
       widget.model.addListener(_onModel);
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed || _engine == null) return;
+    // An interruption can arrive before the OS sends up or cancel events.
+    // A stale finger would turn the next one-finger swipe into a two-finger gesture.
+    _e.reset();
+    final button = _lrDown;
+    if (button != null) {
+      _s.control.button(button, false);
+      widget.model.button(button, false);
+    }
+    _s.pad.resetScroll();
+    _lights.clear();
+    widget.spectral.setLights(const []);
+    setState(() {
+      _lrDown = null;
+      _stripOn = false;
+      _cue = false;
+      _badge = _Badge.none;
+    });
   }
 
   TrackpadEngine get _e => _engine!;
@@ -415,6 +438,7 @@ class _TrackpadViewState extends State<TrackpadView>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _videoAspectRatio.dispose();
     widget.model.removeListener(_onModel);
     if (_lrDown != null) _s.control.button(_lrDown!, false);

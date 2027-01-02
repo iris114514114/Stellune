@@ -52,6 +52,8 @@ private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
     private var format: CMVideoFormatDescription?
     private var waitingForKeyframe = true
     private var timestamp: Int64 = 0
+    private var audio: DesktopPreviewAudio?
+    private var audioFailed = false
 
     init(frame: CGRect, id: Int64, messenger: FlutterBinaryMessenger) {
         surface = DesktopVideoSurface(frame: frame)
@@ -63,10 +65,26 @@ private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
         channel.setMethodCallHandler { [weak self] call, result in
             if call.method == "reset", let self = self {
                 self.surface.display.flush()
+                self.audio = nil
+                self.audioFailed = false
                 self.sampleQueue.async {
                     self.waitingForKeyframe = true
                     DispatchQueue.main.async { result(nil) }
                 }
+                return
+            }
+            if call.method == "audio", let self = self,
+               let packet = call.arguments as? FlutterStandardTypedData {
+                if !self.audioFailed {
+                    do {
+                        if self.audio == nil { self.audio = try DesktopPreviewAudio() }
+                        self.audio?.enqueue(packet.data)
+                    } catch {
+                        self.audioFailed = true
+                        NSLog("Stellune preview audio: %@", String(describing: error))
+                    }
+                }
+                result(nil)
                 return
             }
             guard call.method == "frame", let frame = call.arguments as? FlutterStandardTypedData else {
@@ -202,5 +220,52 @@ private final class DesktopVideoPlayer: NSObject, FlutterPlatformView {
         let end = bytes.count - zeros
         if let start = start, start < end { result.append(start..<end) }
         return result
+    }
+}
+
+private final class DesktopPreviewAudio {
+    private let engine = AVAudioEngine()
+    private let player = AVAudioPlayerNode()
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 2)!
+    private var pendingFrames: AVAudioFrameCount = 0
+
+    init() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, options: [.mixWithOthers])
+        try session.setActive(true)
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        try engine.start()
+    }
+
+    func enqueue(_ pcm: Data) {
+        guard !pcm.isEmpty, pcm.count <= 9_600, pcm.count.isMultiple(of: 4) else { return }
+        let frames = AVAudioFrameCount(pcm.count / 4)
+        guard pendingFrames + frames <= 6_000,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let channels = buffer.floatChannelData else { return }
+        buffer.frameLength = frames
+        pcm.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            for frame in 0..<Int(frames) {
+                for channel in 0..<2 {
+                    let index = (frame * 2 + channel) * 2
+                    let bits = UInt16(bytes[index]) | (UInt16(bytes[index + 1]) << 8)
+                    channels[channel][frame] = Float(Int16(bitPattern: bits)) / 32_768
+                }
+            }
+        }
+        pendingFrames += frames
+        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.pendingFrames -= frames
+            }
+        }
+        if !player.isPlaying { player.play() }
+    }
+
+    deinit {
+        player.stop()
+        engine.stop()
     }
 }
