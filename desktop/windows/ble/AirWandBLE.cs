@@ -17,7 +17,8 @@ using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Media.Control;
 
-[assembly: AssemblyTitle("星汐 Stellune")]
+// Windows system dialogs can interpret this version resource using a legacy code page.
+[assembly: AssemblyTitle("Stellune")]
 [assembly: AssemblyProduct("Stellune")]
 [assembly: AssemblyVersion("1.0.4.0")]
 // One Windows process. Only the in-process Rust receiver owns keys,
