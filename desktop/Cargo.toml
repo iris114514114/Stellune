@@ -31,7 +31,7 @@ hkdf = "0.12.4"
 sha2 = "0.10.8"
 chacha20poly1305 = "0.10.1"
 # Discovery
-mdns-sd = "0.11.5"
+mdns-sd = "0.23.1"
 # Input injection (buttons, keys on Windows, text, media keys)
 enigo = "0.2.1"
 # Tray / menu bar icon and the main-thread event loop
