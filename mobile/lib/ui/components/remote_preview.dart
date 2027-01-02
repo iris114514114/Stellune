@@ -313,7 +313,7 @@ class RemotePreview extends StatelessWidget {
         listenable: model,
         child: video,
         builder: (_, child) {
-          const zoom = 2.0;
+          const zoom = DesktopVideo.magnification;
           final fitted = applyBoxFit(
             BoxFit.contain, model.display, Size(box.maxWidth, box.maxHeight),
           ).destination;
@@ -344,6 +344,7 @@ class RemotePreview extends StatelessWidget {
             deviceId: id,
             placeholder: placeholder,
             expanded: expanded,
+            magnified: magnified,
             onAspectRatio: onVideoAspectRatio,
             onExpand: onExpand,
           );

@@ -16,6 +16,7 @@ class DesktopVideo extends StatefulWidget {
     required this.deviceId,
     required this.placeholder,
     this.expanded = false,
+    this.magnified = false,
     this.onExpand,
     this.onAspectRatio,
   });
@@ -24,8 +25,11 @@ class DesktopVideo extends StatefulWidget {
   final Uint8List deviceId;
   final Widget placeholder;
   final bool expanded;
+  final bool magnified;
   final VoidCallback? onExpand;
   final ValueChanged<double>? onAspectRatio;
+
+  static const magnification = 2.0;
 
   @override
   State<DesktopVideo> createState() => _DesktopVideoState();
@@ -38,7 +42,7 @@ class _DesktopVideoState extends State<DesktopVideo>
   bool _showing = false;
   bool _failed = false;
   Timer? _resizeTimer;
-  (int, int)? _pendingSize;
+  ({(int, int)? size, bool magnified})? _pendingProfile;
   DateTime? _resizeAfter;
   Object _surface = Object();
   int? _viewId;
@@ -108,10 +112,13 @@ class _DesktopVideoState extends State<DesktopVideo>
 
   void _matchVideoSize(BoxConstraints constraints, double pixelRatio) {
     if (!_requested) return;
+    final magnified = widget.expanded && widget.magnified;
+    final scale = pixelRatio * (magnified ? DesktopVideo.magnification : 1);
+    final limit = magnified ? 2560 : 1920;
     final size = widget.expanded
         ? (
-            (constraints.maxWidth * pixelRatio).floor().clamp(64, 1920),
-            (constraints.maxHeight * pixelRatio).floor().clamp(64, 1920),
+            (constraints.maxWidth * scale).floor().clamp(64, limit),
+            (constraints.maxHeight * scale).floor().clamp(64, limit),
           )
         : null;
     final playingSize = _video?.size;
@@ -120,14 +127,15 @@ class _DesktopVideoState extends State<DesktopVideo>
     final similarSize = size != null && playingSize != null &&
         (size.$1 - playingSize.$1).abs() <= 4 &&
         (size.$2 - playingSize.$2).abs() <= 4;
-    if (_video != null && (playingSize == size || similarSize)) {
+    if (_video?.magnified == magnified && (playingSize == size || similarSize)) {
       _resizeTimer?.cancel();
       _resizeTimer = null;
       return;
     }
-    if (_resizeTimer != null && _pendingSize == size) return;
+    final profile = (size: size, magnified: magnified);
+    if (_resizeTimer != null && _pendingProfile == profile) return;
     _resizeTimer?.cancel();
-    _pendingSize = size;
+    _pendingProfile = profile;
     final remaining = _resizeAfter?.difference(DateTime.now()) ?? Duration.zero;
     final delay = remaining > const Duration(milliseconds: 160)
         ? remaining
@@ -137,7 +145,8 @@ class _DesktopVideoState extends State<DesktopVideo>
       if (!mounted || !_requested) return;
       setState(() {
         _video?.close();
-        _video = ScreenVideo(widget.host, widget.deviceId, size: size);
+        _video = ScreenVideo(widget.host, widget.deviceId,
+            size: size, magnified: magnified);
       });
       final viewId = _viewId;
       if (viewId != null) unawaited(_play(_video!, viewId, replacing: true));

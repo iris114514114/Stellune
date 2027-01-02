@@ -18,6 +18,7 @@ use windows::Win32::Networking::WinSock::{WSAIoctl, SIO_TCP_INFO, SOCKET, TCP_IN
 use windows::Win32::System::Com::*;
 
 use crate::{app::App, protocol::{DeviceId, SessionKey}, screen_capture::Screen};
+use crate::screen_audio::ScreenAudio;
 
 const MAX_FRAME: usize = 2 * 1024 * 1024;
 const KEY_CONTEXT: &[u8] = b"stellune/preview/video/v1";
@@ -26,16 +27,22 @@ static PREVIEW: Semaphore = Semaphore::const_new(1);
 pub(crate) struct Profile {
     bounds: (u32, u32),
     fps: u32,
+    audio: bool,
 }
 
 impl Profile {
     pub(crate) fn from_request(request: &serde_json::Value) -> Self {
+        let audio = request["audio"] == true;
         match (request["width"].as_u64(), request["height"].as_u64(), request["fps"].as_u64()) {
-            (Some(width), Some(height), Some(60)) => Self {
-                bounds: (width.clamp(64, 1920) as u32, height.clamp(64, 1920) as u32),
-                fps: 60,
-            },
-            _ => Self { bounds: (640, 360), fps: 15 },
+            (Some(width), Some(height), Some(60)) => {
+                let (limit, fps) = if request["magnified"] == true { (2560, 30) } else { (1920, 60) };
+                Self {
+                    bounds: (width.clamp(64, limit) as u32, height.clamp(64, limit) as u32),
+                    fps,
+                    audio,
+                }
+            }
+            _ => Self { bounds: (640, 360), fps: 15, audio },
         }
     }
 }
@@ -66,6 +73,18 @@ pub(crate) fn stream(
     let _platform = MediaFoundation::start()?;
     let mut capture = Screen::new(profile.bounds)?;
     let encoder = Encoder::new(capture.width as u32, capture.height as u32, profile.fps)?;
+    let mut audio = if profile.audio {
+        match ScreenAudio::start() {
+            Ok(audio) => Some(audio),
+            Err(error) => {
+                log::warn!("Preview audio unavailable: {error:#}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut audio_packet = Vec::with_capacity(9601);
     let mut pixels = vec![0; capture.width * capture.height * 3 / 2];
     let mut with_pointer = vec![0; pixels.len()];
     let mut pacing = PreviewPacing::new(profile.fps);
@@ -85,18 +104,28 @@ pub(crate) fn stream(
             continue;
         }
         first_frame_deadline = None;
+        if let Some(source) = &audio {
+            audio_packet.clear();
+            // Annex B video starts with zero. Type 1 is little-endian PCM.
+            audio_packet.push(1);
+            match source.drain(&mut audio_packet) {
+                Ok(()) if audio_packet.len() > 1 => {
+                    if !send_sample(socket, &cipher, &mut sequence, &audio_packet)? {
+                        return Ok(());
+                    }
+                }
+                Ok(()) => {}
+                Err(error) => {
+                    log::warn!("Preview audio stopped: {error:#}");
+                    audio = None;
+                }
+            }
+        }
         encoder.push(capture.with_pointer(&pixels, &with_pointer), frame)?;
         frame += 1 << pacing.level;
         while let Some(access_unit) = encoder.next()? {
-            let mut nonce = [0; 12];
-            nonce[4..].copy_from_slice(&sequence.to_be_bytes());
-            sequence += 1;
-            let payload = cipher.encrypt((&nonce).into(), access_unit.as_slice())
-                .ok().context("encrypting preview frame")?;
-            ensure!(payload.len() <= MAX_FRAME, "preview frame too large");
             let write = Instant::now();
-            if socket.write_all(&(payload.len() as u32).to_be_bytes()).is_err()
-                || socket.write_all(&payload).is_err() {
+            if !send_sample(socket, &cipher, &mut sequence, &access_unit)? {
                 return Ok(());
             }
             blocked += write.elapsed();
@@ -115,6 +144,16 @@ pub(crate) fn stream(
         std::thread::sleep(interval.saturating_sub(start.elapsed()));
     }
     Ok(())
+}
+
+fn send_sample(socket: &mut TcpStream, cipher: &ChaCha20Poly1305, sequence: &mut u64, sample: &[u8]) -> Result<bool> {
+    let mut nonce = [0; 12];
+    nonce[4..].copy_from_slice(&sequence.to_be_bytes());
+    *sequence += 1;
+    let payload = cipher.encrypt((&nonce).into(), sample).ok().context("encrypting preview frame")?;
+    ensure!(payload.len() <= MAX_FRAME, "preview frame too large");
+    Ok(socket.write_all(&(payload.len() as u32).to_be_bytes()).is_ok()
+        && socket.write_all(&payload).is_ok())
 }
 
 fn tcp_has_queue_delay(socket: &TcpStream) -> bool {
@@ -317,6 +356,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn magnified_preview_preserves_more_source_pixels_at_thirty_fps() {
+        let request = serde_json::json!({
+            "width": 2560, "height": 1600, "fps": 60, "magnified": true, "audio": true
+        });
+        let profile = Profile::from_request(&request);
+        assert_eq!(profile.bounds, (2560, 1600));
+        assert_eq!(profile.fps, 30);
+        assert!(profile.audio);
+
+        let mut request = request;
+        request["magnified"] = false.into();
+        let profile = Profile::from_request(&request);
+        assert_eq!(profile.bounds, (1920, 1600));
+        assert_eq!(profile.fps, 60);
+    }
+
+    #[test]
     fn preview_pacing_drops_quickly_and_recovers_gradually() {
         for (max_fps, slowest_fps) in [(60, 15), (15, 7)] {
             let mut pacing = PreviewPacing::new(max_fps);
@@ -338,7 +394,7 @@ mod tests {
     #[test]
     fn preview_encoder_produces_annex_b_parameter_sets_and_idr() {
         let _platform = MediaFoundation::start().unwrap();
-        for (width, height, fps) in [(640, 360, 15), (1600, 1000, 60)] {
+        for (width, height, fps) in [(640, 360, 15), (1600, 1000, 60), (2560, 1600, 30)] {
             let encoder = Encoder::new(width, height, fps).unwrap();
             let plane = (width * height) as usize;
             let mut nv12 = vec![128; plane * 3 / 2];

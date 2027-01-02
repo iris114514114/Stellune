@@ -10,11 +10,12 @@ import 'protocol.dart';
 
 /// One authenticated video stream. Closing it also stops capture on Windows.
 class ScreenVideo {
-  ScreenVideo(this.host, this.deviceId, {this.size});
+  ScreenVideo(this.host, this.deviceId, {this.size, this.magnified = false});
 
   final PairedHost host;
   final Uint8List deviceId;
   final (int, int)? size;
+  final bool magnified;
   static const _timeout = Duration(seconds: 5);
   static const _maxFrame = 2 * 1024 * 1024;
   Socket? _socket;
@@ -59,6 +60,7 @@ class ScreenVideo {
           'width': dimensions.$1,
           'height': dimensions.$2,
           'fps': 60,
+          if (magnified) 'magnified': true,
         },
       });
       final pairedKey = SecretKey(host.key);
