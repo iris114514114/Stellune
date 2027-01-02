@@ -205,7 +205,7 @@ class DirectControlLink {
   Future<void> send(Uint8List bytes) async {
     final channel = _channel;
     if (_closed || channel?.state != RTCDataChannelState.RTCDataChannelOpen) {
-      return;
+      throw StateError('Direct control channel is closed');
     }
     await channel!.send(RTCDataChannelMessage.fromBinary(bytes));
   }

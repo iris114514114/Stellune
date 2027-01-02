@@ -179,6 +179,11 @@ class _DesktopVideoState extends State<DesktopVideo>
         if (!receivedFrame && video == _video && startup.elapsed.inSeconds >= 5) {
           throw TimeoutException('Waiting for a decodable video frame');
         }
+      }, onAudio: (samples) async {
+        if (receivedFrame && mounted && video == _video) {
+          await player.invokeMethod<void>('audio', samples)
+              .timeout(const Duration(seconds: 3));
+        }
       });
     } catch (_) {
       if (mounted && video == _video) {

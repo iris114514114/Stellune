@@ -14,6 +14,7 @@ import '../../net/hosts.dart';
 import 'desktop_video.dart';
 import '../../net/protocol.dart';
 import '../prism/prism.dart';
+import '../screens/mode_kit.dart' show paintBlob;
 
 /// Mirror of what the trackpad sends, in virtual host pixels.
 class RemoteModel extends ChangeNotifier {
@@ -456,6 +457,7 @@ class _MiniScreenState extends State<_MiniScreen>
   final SpringValue _overview = SpringValue(0, response: 0.6, damping: 0.86);
   final SpringValue _zoom = SpringValue(1, response: 0.5, damping: 0.75);
   final List<_Click> _clicks = <_Click>[];
+  final List<({Offset point, double time})> _trail = [];
   _Click? _menu;
   Offset _zoomAt = Offset.zero;
   double _overviewHold = 0;
@@ -486,6 +488,7 @@ class _MiniScreenState extends State<_MiniScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_reduce) _trail.clear();
   }
 
   @override
@@ -506,6 +509,7 @@ class _MiniScreenState extends State<_MiniScreen>
       _screenRevision = m.screenRevision;
       _cursor.snap(m.cursor);
       _clicks.clear();
+      _trail.clear();
       _menu = null;
       _zoomHold = 0;
       _zoom.snap(1);
@@ -544,6 +548,7 @@ class _MiniScreenState extends State<_MiniScreen>
     _repaint.bump();
     if (!_ticker.isActive) {
       _last = Duration.zero;
+      _trail.clear();
       _ticker.start();
     }
   }
@@ -564,7 +569,15 @@ class _MiniScreenState extends State<_MiniScreen>
       _zoomHold -= dt;
       if (_zoomHold <= 0) _zoom.target = 1;
     }
+    final previous = _cursor.value;
     _cursor.step(dt);
+    final now = elapsed.inMicroseconds / 1e6;
+    _trail.removeWhere((sample) => now - sample.time >= .30);
+    if (!_reduce &&
+        (_cursor.value - previous).distanceSquared > 1 &&
+        (_trail.isEmpty || now - _trail.last.time >= 1 / 45)) {
+      _trail.add((point: previous, time: now));
+    }
     _press.step(dt);
     _overview.step(dt);
     _zoom.step(dt);
@@ -585,6 +598,7 @@ class _MiniScreenState extends State<_MiniScreen>
         !_press.settled ||
         !_overview.settled ||
         !_zoom.settled ||
+        _trail.isNotEmpty ||
         _clicks.isNotEmpty ||
         _menu != null ||
         _overviewHold > 0 ||
@@ -858,12 +872,16 @@ class _MiniPainter extends CustomPainter {
     // The pointer stays in screen space even during the simulated zoom.
     final cur = project(s._cursor.value);
     final k = s._press.value.clamp(0.65, 1.1);
-    canvas.drawCircle(cur, 5.2 * k, Paint()..color = const Color(0xC2081120));
-    canvas.drawCircle(cur, 4.5 * k, Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.25
-      ..color = spec.first);
-    canvas.drawCircle(cur, 2.6 * k, Paint()..color = Colors.white);
+    final now = s._last.inMicroseconds / 1e6;
+    for (var i = 0; i < s._trail.length; i++) {
+      final sample = s._trail[i];
+      final fade = 1 - (now - sample.time) / .30;
+      paintBlob(canvas, project(sample.point), 7, spec[i % spec.length],
+          .26 * fade);
+    }
+    paintBlob(canvas, cur, 17 * k, spec.first, .55);
+    paintBlob(canvas, cur, 9 * k, spec[2 % spec.length], .70);
+    paintBlob(canvas, cur, 4.5 * k, Colors.white, .95);
   }
 
   @override
