@@ -3,6 +3,16 @@ import 'dart:math' as math;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+abstract final class PrismMotion {
+  static const touch = Duration(milliseconds: 90);
+  static const release = Duration(milliseconds: 280);
+  static const zoom = Duration(milliseconds: 240);
+  static const sheet = Duration(milliseconds: 440);
+  static const dismiss = Duration(milliseconds: 260);
+  static const glide = Cubic(.22, .72, .18, 1);
+  static const settle = Cubic(.2, .84, .26, 1.045);
+}
+
 const double _tau = math.pi * 2;
 
 /// Damped harmonic oscillator, unit mass (prototype `Spring`).
@@ -51,6 +61,7 @@ class SpringValue {
       velocity += a * h;
       value += velocity * h;
     }
+    if (settled) snap(target);
   }
 
   /// Jump to [v] with no motion.
@@ -109,6 +120,7 @@ class SpringOffset {
     }
     value = Offset(x, y);
     velocity = Offset(vx, vy);
+    if (settled) snap(target);
   }
 
   void snap(Offset v) {

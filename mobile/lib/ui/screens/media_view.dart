@@ -24,10 +24,9 @@ class MediaView extends StatefulWidget {
 
 class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
   late final AnimationController _pp = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 420), value: 1);
+      vsync: this, duration: PrismMotion.release, value: 1);
   late final AnimationController _breath = AnimationController(
-      vsync: this, duration: const Duration(seconds: 6))
-    ..repeat();
+      vsync: this, duration: const Duration(milliseconds: 1800));
   bool _playing = false;
   bool? _pendingPlaying;
   Timer? _playbackProbe;
@@ -45,6 +44,7 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) _breath.stop();
     final control = _s.control;
     if (identical(control, _control)) return;
     _control?.removeListener(_syncPlayback);
@@ -55,6 +55,15 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
       control.requestMediaStatus();
       _syncPlayback();
     });
+  }
+
+  void _animatePlayback() {
+    _pp.forward(from: 0);
+    if (_playing && !MediaQuery.disableAnimationsOf(context)) {
+      _breath.forward(from: 0);
+    } else {
+      _breath.stop();
+    }
   }
 
   void _syncPlayback() {
@@ -70,10 +79,10 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
       _reportedPlaying = playing;
       if (playing != null && playing != _playing) {
         _playing = playing;
-        _pp.forward(from: 0);
+        _animatePlayback();
       } else if (playing == null && _control?.host?.isMac == false && _playing) {
         _playing = false;
-        _pp.forward(from: 0);
+        _animatePlayback();
       }
     });
   }
@@ -97,7 +106,7 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
       switch (id) {
         case MediaId.playPause:
           _playing = !_playing;
-          _pp.forward(from: 0);
+          _animatePlayback();
           if (s.control.host?.isMac == false) {
             _pendingPlaying = _playing;
             _playbackProbe?.cancel();
@@ -201,7 +210,7 @@ class _MediaViewState extends State<MediaView> with TickerProviderStateMixin {
                               builder: (context, _) => CustomPaint(
                                 size: const Size(34, 34),
                                 painter: _PlayPausePainter(
-                                  t: Curves.easeOutBack.transform(_pp.value),
+                                  t: PrismMotion.glide.transform(_pp.value),
                                   toPause: _playing,
                                 ),
                               ),

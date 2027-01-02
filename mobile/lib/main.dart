@@ -65,7 +65,7 @@ class RootGate extends StatelessWidget {
     return ListenableBuilder(
       listenable: hosts,
       builder: (context, _) => AnimatedSwitcher(
-        duration: const Duration(milliseconds: 620),
+        duration: PrismMotion.sheet,
         switchInCurve: Curves.easeOutCubic,
         switchOutCurve: Curves.easeInCubic,
         child: hosts.isEmpty

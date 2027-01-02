@@ -45,8 +45,8 @@ Future<HostSwitcherAction?> showHostSwitcher(
   final action = await nav.push<HostSwitcherAction>(
     PageRouteBuilder<HostSwitcherAction>(
       opaque: false,
-      transitionDuration: const Duration(milliseconds: 620),
-      reverseTransitionDuration: const Duration(milliseconds: 420),
+      transitionDuration: PrismMotion.sheet,
+      reverseTransitionDuration: PrismMotion.dismiss,
       pageBuilder: (context, animation, secondary) => _HostSwitcher(
         animation: animation,
         onSelect: onSelect,
@@ -107,7 +107,7 @@ class _HostSwitcherState extends State<_HostSwitcher>
   );
 
   /// Card position while settling (flick momentum) and while dragging (stiff).
-  final SpringValue _settle = SpringValue(0, response: 0.52, damping: 0.8);
+  final SpringValue _settle = SpringValue(0, response: 0.43, damping: 0.84);
   final SpringValue _follow = SpringValue(0, response: 0.14, damping: 0.95);
   bool _dragging = false;
   double _dragX0 = 0;
@@ -116,6 +116,14 @@ class _HostSwitcherState extends State<_HostSwitcher>
   double _cw = 220;
   int _index = -1;
   bool _initialised = false;
+  bool _lastConnected = false;
+
+  void _onLinkChanged() {
+    if (_lastConnected == _s.control.isConnected) return;
+    _lastConnected = _s.control.isConnected;
+    _wake();
+  }
+
   bool _closing = false;
   Duration _last = Duration.zero;
   double _t = 0;
@@ -126,6 +134,7 @@ class _HostSwitcherState extends State<_HostSwitcher>
   void initState() {
     super.initState();
     _ticker = createTicker(_tick)..start();
+    widget.animation.addListener(_wake);
     Haptic.light();
   }
 
@@ -134,6 +143,9 @@ class _HostSwitcherState extends State<_HostSwitcher>
     super.didChangeDependencies();
     if (_initialised) return;
     _initialised = true;
+    _s.hosts.addListener(_wake);
+    _s.control.addListener(_onLinkChanged);
+    _lastConnected = _s.control.isConnected;
     final ai = math.max(0, _s.hosts.activeIndex).toDouble();
     if (MediaQuery.disableAnimationsOf(context)) {
       _settle.snap(ai);
@@ -146,10 +158,20 @@ class _HostSwitcherState extends State<_HostSwitcher>
 
   @override
   void dispose() {
+    _s.hosts.removeListener(_wake);
+    _s.control.removeListener(_onLinkChanged);
+    widget.animation.removeListener(_wake);
     _ticker.dispose();
     _open.dispose();
     _content.dispose();
     super.dispose();
+  }
+
+  void _wake() {
+    if (!_ticker.isActive) {
+      _last = Duration.zero;
+      _ticker.start();
+    }
   }
 
   void _tick(Duration elapsed) {
@@ -169,6 +191,9 @@ class _HostSwitcherState extends State<_HostSwitcher>
       Haptic.tick();
     }
     setState(() {});
+    if (!_dragging && _settle.settled && !widget.animation.isAnimating) {
+      _ticker.stop();
+    }
   }
 
   // ------------------------------------------------------------ gestures
@@ -179,6 +204,7 @@ class _HostSwitcherState extends State<_HostSwitcher>
     _follow.value = _settle.value;
     _follow.velocity = _settle.velocity;
     _follow.target = _settle.value;
+    _wake();
     _dragging = true;
     _dragX0 = d.localPosition.dx;
     _dragP0 = _settle.value;
@@ -224,6 +250,7 @@ class _HostSwitcherState extends State<_HostSwitcher>
       _choose(i);
     } else {
       Haptic.tick();
+      _wake();
       _settle.target = i.toDouble();
     }
   }
@@ -453,7 +480,7 @@ class _HostSwitcherState extends State<_HostSwitcher>
           for (var i = 0; i < n; i++)
             AnimatedContainer(
               duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOutBack,
+              curve: PrismMotion.glide,
               margin: const EdgeInsets.symmetric(horizontal: 3),
               width: i == idx ? 6.25 : 5,
               height: i == idx ? 6.25 : 5,

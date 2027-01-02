@@ -42,7 +42,7 @@ impl Profile {
                     bounds: (width.clamp(64, limit) as u32, height.clamp(64, limit) as u32),
                     fps,
                     audio,
-                    separate_pointer: magnified && request["separatePointer"] == true,
+                    separate_pointer: request["separatePointer"] == true,
                 }
             }
             _ => Self { bounds: (640, 360), fps: 15, audio, separate_pointer: false },
@@ -399,7 +399,9 @@ mod tests {
         let profile = Profile::from_request(&request);
         assert_eq!(profile.bounds, (1920, 1600));
         assert_eq!(profile.fps, 60);
-        assert!(!profile.separate_pointer);
+        assert!(profile.separate_pointer);
+        request["separatePointer"] = false.into();
+        assert!(!Profile::from_request(&request).separate_pointer);
     }
 
     #[test]

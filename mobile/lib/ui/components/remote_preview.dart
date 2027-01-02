@@ -377,7 +377,7 @@ class _ActionText extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 360),
-      switchInCurve: Curves.easeOutBack,
+      switchInCurve: PrismMotion.glide,
       switchOutCurve: Curves.easeIn,
       layoutBuilder: (current, previous) => Stack(
         alignment: Alignment.centerLeft,
@@ -445,9 +445,9 @@ class _MiniScreenState extends State<_MiniScreen>
   final SpringOffset _cursor =
       SpringOffset(Offset.zero, response: 0.085, damping: 1);
   int _screenRevision = -1;
-  final SpringValue _press = SpringValue(1, response: 0.26, damping: 0.55);
+  final SpringValue _press = SpringValue(1, response: 0.24, damping: 0.78);
   final SpringValue _overview = SpringValue(0, response: 0.6, damping: 0.86);
-  final SpringValue _zoom = SpringValue(1, response: 0.5, damping: 0.75);
+  final SpringValue _zoom = SpringValue(1, response: 0.42, damping: 0.84);
   final List<_Click> _clicks = <_Click>[];
   final List<({Offset point, double time})> _trail = [];
   _Click? _menu;

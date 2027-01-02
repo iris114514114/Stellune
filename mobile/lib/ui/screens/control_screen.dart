@@ -47,7 +47,7 @@ class _ControlScreenState extends State<ControlScreen>
   Duration _last = Duration.zero;
 
   /// Trackpad stage shove on host switch (prototype tpX: 0.5 / 0.7).
-  final SpringValue _shove = SpringValue(0, response: 0.5, damping: 0.7);
+  final SpringValue _shove = SpringValue(0, response: 0.4, damping: 0.82);
 
   int _enterDir = 0;
 
@@ -633,8 +633,8 @@ class _ControlScreenState extends State<ControlScreen>
             duration: const Duration(milliseconds: 220),
             child: AnimatedSlide(
               offset: on ? Offset.zero : const Offset(0, 0.3),
-              duration: const Duration(milliseconds: 420),
-              curve: Curves.easeOutBack,
+              duration: PrismMotion.release,
+              curve: PrismMotion.glide,
               child: PrismGlass(
                 radius: 999,
                 strong: true,
@@ -697,8 +697,8 @@ class _RoundGlassButtonState extends State<_RoundGlassButton> {
         onTap: widget.onTap,
         child: AnimatedScale(
           scale: _down ? 0.92 : 1,
-          duration: Duration(milliseconds: _down ? 120 : 380),
-          curve: _down ? Curves.easeOut : Curves.easeOutBack,
+          duration: _down ? PrismMotion.touch : PrismMotion.release,
+          curve: _down ? PrismMotion.glide : PrismMotion.settle,
           child: SizedBox(
             width: 40,
             height: 40,

@@ -92,8 +92,8 @@ class _PressableState extends State<Pressable> {
         onTap: widget.onTap,
         child: AnimatedScale(
           scale: _down ? widget.scale : 1,
-          duration: Duration(milliseconds: _down ? 90 : 420),
-          curve: _down ? Curves.easeOut : Curves.elasticOut,
+          duration: _down ? PrismMotion.touch : PrismMotion.release,
+          curve: _down ? PrismMotion.glide : PrismMotion.settle,
           child: widget.child,
         ),
       ),
@@ -225,8 +225,8 @@ class ModeSwitch extends StatelessWidget {
             ),
             AnimatedAlign(
               alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-              duration: const Duration(milliseconds: 420),
-              curve: Curves.easeOutBack,
+              duration: PrismMotion.release,
+              curve: PrismMotion.glide,
               child: Container(
                 margin: const EdgeInsets.all(3),
                 width: 24,
@@ -429,8 +429,8 @@ class ModeSegmented<T> extends StatelessWidget {
         height: 30,
         child: Stack(children: <Widget>[
           AnimatedPositioned(
-            duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 420),
-            curve: Curves.easeOutBack,
+            duration: reduceMotion ? Duration.zero : PrismMotion.release,
+            curve: PrismMotion.glide,
             left: i * segW,
             top: 0,
             bottom: 0,

@@ -29,6 +29,7 @@ class _AirViewState extends State<AirView> with SingleTickerProviderStateMixin {
   late final Ticker _ticker = createTicker(_tick);
   Duration _last = Duration.zero;
   double _t = 0;
+  double _lastYaw = 0, _lastPitch = 0;
 
   bool _holding = false;
   String _state = 'Gyro · AIM 0x09';
@@ -44,7 +45,7 @@ class _AirViewState extends State<AirView> with SingleTickerProviderStateMixin {
   final SpringValue _la = SpringValue(0, response: 0.35, damping: 1);
   final SpringValue _rx = SpringValue(0, response: 0.4, damping: 0.7);
   final SpringValue _ry = SpringValue(0, response: 0.4, damping: 0.7);
-  final SpringValue _scale = SpringValue(1, response: 0.35, damping: 0.65);
+  final SpringValue _scale = SpringValue(1, response: 0.3, damping: 0.82);
   final List<_Trail> _trail = <_Trail>[];
   Size _aimSize = Size.zero;
   double _lensSize = 0;
@@ -56,11 +57,16 @@ class _AirViewState extends State<AirView> with SingleTickerProviderStateMixin {
   void initState() {
     super.initState();
     _air.onAim = (yaw, pitch) {
-      if (_holding) _s?.control.aim(yaw, pitch);
+      if (_holding) {
+        _s?.control.aim(yaw, pitch);
+      } else if (!_ticker.isActive && _placed &&
+          ((yaw - _lastYaw).abs() + (pitch - _lastPitch).abs()) > .004) {
+        _wake();
+      }
     };
     _air.addListener(_onTracker);
     _air.start();
-    _ticker.start();
+    _wake();
   }
 
   void _onTracker() {
@@ -78,6 +84,12 @@ class _AirViewState extends State<AirView> with SingleTickerProviderStateMixin {
   (double, double) get _aim {
     if (_gyro) return (_air.yaw, _air.pitch);
     return (_fYaw, _fPitch);
+  }
+
+  void _wake() {
+    if (_ticker.isActive) return;
+    _last = Duration.zero;
+    _ticker.start();
   }
 
   void _tick(Duration e) {
@@ -99,6 +111,8 @@ class _AirViewState extends State<AirView> with SingleTickerProviderStateMixin {
     if (_aimSize != Size.zero) {
       final w = _aimSize.width, h = _aimSize.height;
       final (yaw0, pitch0) = _aim;
+      _lastYaw = yaw0;
+      _lastPitch = pitch0;
       // Hand tremor while holding, like the prototype.
       final ty = _holding ? math.sin(_t * 7) * 0.0035 + math.sin(_t * 16.4) * 0.0014 : 0.0;
       final tp = _holding ? math.cos(_t * 5.8) * 0.0028 + math.sin(_t * 18.9) * 0.001 : 0.0;
@@ -124,10 +138,15 @@ class _AirViewState extends State<AirView> with SingleTickerProviderStateMixin {
       s.step(dt);
     }
     _light.step(dt);
+    if (!_holding && !_centering && _trail.isEmpty && _dot.settled &&
+        _light.settled && _la.settled && _rx.settled && _ry.settled && _scale.settled) {
+      _ticker.stop();
+    }
     setState(() {});
   }
 
   void _down(Offset local) {
+    _wake();
     _holding = true;
     _centering = false;
     _start = local;
@@ -174,6 +193,7 @@ class _AirViewState extends State<AirView> with SingleTickerProviderStateMixin {
   }
 
   void _center() {
+    _wake();
     _air.center();
     _centering = true;
     _state = 'Centered';
@@ -185,6 +205,7 @@ class _AirViewState extends State<AirView> with SingleTickerProviderStateMixin {
     _s?.control.button(b, down);
     if (down) {
       _s?.haptics.selection();
+      _wake();
       _la.velocity += 6;
       setState(() => _state = b == MouseButton.right ? 'Click right' : 'Click left');
     }
@@ -218,7 +239,10 @@ class _AirViewState extends State<AirView> with SingleTickerProviderStateMixin {
             radius: 22,
             spectrum: spectrum,
             child: LayoutBuilder(builder: (context, c) {
-              _aimSize = Size(c.maxWidth, c.maxHeight);
+              if (_aimSize != c.biggest) {
+                _aimSize = c.biggest;
+                _wake();
+              }
               return Stack(children: <Widget>[
                 Positioned.fill(
                   child: CustomPaint(

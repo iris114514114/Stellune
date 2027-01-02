@@ -780,11 +780,11 @@ class _TrackpadViewState extends State<TrackpadView>
           alignment: const Alignment(0, -0.12),
           child: AnimatedOpacity(
             opacity: _used ? 0 : 1,
-            duration: const Duration(milliseconds: 420),
+            duration: PrismMotion.release,
             curve: Curves.easeOutCubic,
             child: AnimatedSlide(
               offset: _used ? const Offset(0, 0.12) : Offset.zero,
-              duration: const Duration(milliseconds: 420),
+              duration: PrismMotion.release,
               curve: Curves.easeOutCubic,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -836,12 +836,12 @@ class _TrackpadViewState extends State<TrackpadView>
               duration: const Duration(milliseconds: 220),
               child: AnimatedSlide(
                 offset: _badge == _Badge.none ? const Offset(0, -0.3) : Offset.zero,
-                duration: const Duration(milliseconds: 420),
-                curve: Curves.easeOutBack,
+                duration: PrismMotion.release,
+                curve: PrismMotion.glide,
                 child: AnimatedScale(
                   scale: _badge == _Badge.none ? 0.9 : 1,
-                  duration: const Duration(milliseconds: 420),
-                  curve: Curves.easeOutBack,
+                  duration: PrismMotion.release,
+                  curve: PrismMotion.glide,
                   child: PrismGlass(
                     radius: 999,
                     strong: true,

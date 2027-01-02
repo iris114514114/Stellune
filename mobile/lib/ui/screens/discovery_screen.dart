@@ -69,7 +69,7 @@ class DiscoveryScreen extends StatefulWidget {
 
 class _Orb {
   _Orb({required this.ang, required this.r, required this.w, required this.ph})
-      : scale = SpringValue(0, response: 0.55, damping: 0.62);
+      : scale = SpringValue(0, response: 0.45, damping: 0.8);
 
   double ang;
   final double r;
@@ -106,10 +106,10 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
   @override
   void initState() {
     super.initState();
+    _ticker = createTicker(_tick)..start();
     _enter.target = 1;
     _discovery.addListener(_onDiscovery);
     _selectRadio(widget.bluetooth);
-    _ticker = createTicker(_tick)..start();
     _tipTimer = Timer(const Duration(seconds: 8), () {
       if (mounted) setState(() => _showTip = true);
     });
@@ -119,6 +119,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduce = MediaQuery.disableAnimationsOf(context);
+    if (!_reduce && !_ticker.isActive) _ticker.start();
   }
 
   @override
@@ -196,12 +197,23 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
         e.value.scale.target = 0;
       }
     }
+    if (!_ticker.isActive) {
+      _last = Duration.zero;
+      _ticker.start();
+    }
     if (added) Haptic.tick();
     setState(() {});
   }
 
   void _tick(Duration elapsed) {
     var dt = (elapsed - _last).inMicroseconds / 1e6;
+    if (_enter.settled && _orbs.values.every((o) => o.scale.settled && !o.leaving)) {
+      if (_reduce) {
+        _ticker.stop();
+        return;
+      }
+      if (dt < .032) return;
+    }
     _last = elapsed;
     if (dt <= 0 || dt > 0.1) dt = 1 / 60;
     _t += _reduce ? 0 : dt;
@@ -479,7 +491,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen>
             ),
           ),
           AnimatedSize(
-            duration: const Duration(milliseconds: 380),
+            duration: PrismMotion.release,
             curve: Curves.easeOutCubic,
             child: _manualOpen ? _manualForm() : const SizedBox(width: double.infinity),
           ),
@@ -589,8 +601,8 @@ class _RowIn extends StatelessWidget {
   Widget build(BuildContext context) {
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 520),
-      curve: Curves.easeOutBack,
+      duration: PrismMotion.release,
+      curve: PrismMotion.glide,
       builder: (context, q, child) => Opacity(
         opacity: q.clamp(0.0, 1.0),
         child: Transform.translate(offset: Offset(0, (1 - q) * -6), child: child),

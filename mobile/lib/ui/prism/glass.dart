@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'tokens.dart';
@@ -40,24 +41,27 @@ class _PrismGlassState extends State<PrismGlass>
     with SingleTickerProviderStateMixin {
   late final AnimationController _clock = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 9),
+    duration: const Duration(milliseconds: 1250),
   );
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     _sync();
   }
 
   @override
   void didUpdateWidget(PrismGlass oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _sync();
+    if ((oldWidget.glow > 0) != (widget.glow > 0) ||
+        !listEquals(oldWidget.spectrum, widget.spectrum)) {
+      _sync();
+    }
   }
 
   void _sync() {
-    if (widget.glow > 0) {
-      if (!_clock.isAnimating) _clock.repeat();
+    if (widget.glow > 0 && MediaQuery.maybeDisableAnimationsOf(context) != true) {
+      if (!_clock.isAnimating) _clock.forward(from: 0);
     } else if (_clock.isAnimating) {
       _clock.stop();
     }
@@ -199,7 +203,7 @@ class _GlowPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final t = reduce ? 0.0 : clock.value * math.pi * 2;
+    final t = reduce ? 0.0 : math.sin(math.pi * clock.value) * .24;
     final anchor = at.alongSize(size);
     // Tangent runs along the edge, normal points inward.
     final horizontalEdge = at.y.abs() >= at.x.abs();

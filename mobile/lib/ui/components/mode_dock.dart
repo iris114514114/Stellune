@@ -47,8 +47,8 @@ class _ModeDockState extends State<ModeDock>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
   Duration _last = Duration.zero;
-  final SpringValue _x = SpringValue(0, response: 0.42, damping: 0.74);
-  final SpringValue _w = SpringValue(80, response: 0.42, damping: 0.86);
+  final SpringValue _x = SpringValue(0, response: 0.36, damping: 0.82);
+  final SpringValue _w = SpringValue(80, response: 0.34, damping: 0.9);
   double _cell = 0;
 
   @override

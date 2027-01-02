@@ -31,7 +31,7 @@ class PrismPressable extends StatefulWidget {
 
 class _PrismPressableState extends State<PrismPressable>
     with TickerProviderStateMixin, SpringTicker<PrismPressable> {
-  final SpringValue _s = SpringValue(1, response: 0.38, damping: 0.62);
+  final SpringValue _s = SpringValue(1, response: 0.31, damping: 0.82);
 
   @override
   bool get animating => !_s.settled;
@@ -40,6 +40,11 @@ class _PrismPressableState extends State<PrismPressable>
   void onFrame(double dt) => setState(() => _s.step(dt));
 
   void _to(double v) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      setState(() => _s.snap(v));
+      return;
+    }
+    _s.configure(response: v == 1 ? .31 : .19, damping: v == 1 ? .81 : .95);
     _s.target = v;
     wake();
   }
@@ -180,7 +185,7 @@ class PrismSwitch extends StatefulWidget {
 class _PrismSwitchState extends State<PrismSwitch>
     with TickerProviderStateMixin, SpringTicker<PrismSwitch> {
   late final SpringValue _x =
-      SpringValue(widget.value ? 1 : 0, response: 0.42, damping: 0.72);
+      SpringValue(widget.value ? 1 : 0, response: 0.34, damping: 0.82);
 
   @override
   bool get animating => !_x.settled;
@@ -287,7 +292,7 @@ class PrismSlider extends StatefulWidget {
 
 class _PrismSliderState extends State<PrismSlider>
     with TickerProviderStateMixin, SpringTicker<PrismSlider> {
-  final SpringValue _knob = SpringValue(24, response: 0.4, damping: 0.7);
+  final SpringValue _knob = SpringValue(24, response: 0.34, damping: 0.81);
   late final SpringValue _pos = SpringValue(_frac(widget.value),
       response: 0.3, damping: 0.9);
   bool _drag = false;
@@ -452,8 +457,8 @@ class PrismSegmented<T> extends StatefulWidget {
 class _PrismSegmentedState<T> extends State<PrismSegmented<T>>
     with TickerProviderStateMixin, SpringTicker<PrismSegmented<T>> {
   final List<GlobalKey> _keys = <GlobalKey>[];
-  final SpringValue _x = SpringValue(0, response: 0.42, damping: 0.8, epsilon: 0.05);
-  final SpringValue _w = SpringValue(0, response: 0.42, damping: 0.8, epsilon: 0.05);
+  final SpringValue _x = SpringValue(0, response: 0.36, damping: 0.86, epsilon: 0.05);
+  final SpringValue _w = SpringValue(0, response: 0.36, damping: 0.86, epsilon: 0.05);
   bool _placed = false;
 
   @override

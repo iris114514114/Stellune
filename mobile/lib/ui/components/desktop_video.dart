@@ -39,23 +39,24 @@ class DesktopVideo extends StatefulWidget {
     required Size desktop,
     required Offset cursor,
     bool drawCursor = false,
+    double scale = magnification,
   }) {
     final fitted = applyBoxFit(BoxFit.contain, desktop, viewport).destination;
-    final offset = Offset(
-      (.5 - cursor.dx).clamp(-.25, .25) * fitted.width * magnification,
-      (.5 - cursor.dy).clamp(-.25, .25) * fitted.height * magnification,
-    );
+    final delta = Offset((cursor.dx - .5) * fitted.width,
+        (cursor.dy - .5) * fitted.height);
+    // Interpolate between full view and the clamped crop, including the
+    // hotspot. Keep the path itself in screen space throughout the zoom.
+    final pan = Offset(
+      -delta.dx.clamp(-fitted.width / 4, fitted.width / 4),
+      -delta.dy.clamp(-fitted.height / 4, fitted.height / 4),
+    ) * (2 * (scale - 1));
+    final tip = viewport.center(Offset.zero) + delta * scale + pan;
     return ClipRect(
-      child: Transform.translate(
-        offset: offset,
-        child: Transform.scale(
-          scale: magnification,
-          child: drawCursor
-              ? CustomPaint(
-                  foregroundPainter: _VideoCursor(fitted, cursor),
-                  child: child,
-                )
-              : child,
+      child: CustomPaint(
+        foregroundPainter: drawCursor ? _VideoCursor(tip) : null,
+        child: Transform.translate(
+          offset: pan,
+          child: Transform.scale(scale: scale, child: child),
         ),
       ),
     );
@@ -77,7 +78,10 @@ class _DesktopVideoState extends State<DesktopVideo>
   Object _surface = Object();
   int? _viewId;
   double _aspectRatio = 16 / 10;
-  final _framePointer = ValueNotifier<(int, int)?>(null);
+  // Publish geometry only after the matching frame has reached the decoder.
+  final _frame = ValueNotifier<({(int, int)? pointer, double aspect, bool zoom})?>(
+    null,
+  );
 
   @override
   void initState() {
@@ -127,7 +131,7 @@ class _DesktopVideoState extends State<DesktopVideo>
     _video?.close();
     _video = null;
     _showing = false;
-    _framePointer.value = null;
+    _frame.value = null;
   }
 
   void _toggle() {
@@ -170,9 +174,11 @@ class _DesktopVideoState extends State<DesktopVideo>
     _resizeTimer?.cancel();
     _pendingProfile = profile;
     final remaining = _resizeAfter?.difference(DateTime.now()) ?? Duration.zero;
-    final delay = remaining > const Duration(milliseconds: 160)
-        ? remaining
+    // A quick reversal should not restart capture midway through the zoom.
+    final debounce = _video != null && _video!.magnified != magnified
+        ? PrismMotion.zoom
         : const Duration(milliseconds: 160);
+    final delay = remaining > debounce ? remaining : debounce;
     _resizeTimer = Timer(delay, () {
       _resizeTimer = null;
       if (!mounted || !_requested) return;
@@ -216,7 +222,11 @@ class _DesktopVideoState extends State<DesktopVideo>
               _aspectRatio = ready;
               widget.onAspectRatio?.call(ready);
             }
-            _framePointer.value = pointer;
+            _frame.value = (
+              pointer: pointer,
+              aspect: _aspectRatio,
+              zoom: video.magnified,
+            );
             if (!_showing) setState(() => _showing = true);
           }
         }
@@ -248,7 +258,7 @@ class _DesktopVideoState extends State<DesktopVideo>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _stop();
-    _framePointer.dispose();
+    _frame.dispose();
     super.dispose();
   }
 
@@ -336,22 +346,20 @@ class _DesktopVideoState extends State<DesktopVideo>
   }
 
   Widget _videoViewport(Widget player) {
-    if (!widget.magnified) return player;
     return ValueListenableBuilder(
-      valueListenable: _framePointer,
+      valueListenable: _frame,
       child: player,
-      builder: (context, pointer, child) {
-        if (pointer == null) return widget.legacyMagnify(child!);
-        final (x, y) = pointer;
-        final visible = x < 65535 && y < 65535;
-        return LayoutBuilder(
-          builder: (context, box) => DesktopVideo.zoomViewport(
-            child: child!,
-            viewport: box.biggest,
-            desktop: Size(_aspectRatio, 1),
-            cursor: visible ? Offset(x / 65534, y / 65534) : const Offset(.5, .5),
-            drawCursor: visible,
-          ),
+      builder: (context, frame, child) {
+        final pointer = frame?.pointer;
+        if (pointer == null) {
+          // Old senders bake the arrow into the frame. Never draw two.
+          return frame?.zoom == true ? widget.legacyMagnify(child!) : child!;
+        }
+        return PreviewViewport(
+          player: child!,
+          pointer: pointer,
+          aspect: frame!.aspect,
+          magnified: widget.magnified,
         );
       },
     );
@@ -396,16 +404,10 @@ class _DesktopVideoState extends State<DesktopVideo>
 }
 
 class _VideoCursor extends CustomPainter {
-  const _VideoCursor(this.desktop, this.position);
+  const _VideoCursor(this.hotspot);
 
-  final Size desktop;
-  final Offset position;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final topLeft = Alignment.center.inscribe(desktop, Offset.zero & size).topLeft;
-    final hotspot = topLeft + Offset(position.dx * desktop.width, position.dy * desktop.height);
-    final arrow = Path()
+  final Offset hotspot;
+  static final _arrow = Path()
       ..moveTo(0, 0)
       ..lineTo(0, 13)
       ..lineTo(3.6, 9.6)
@@ -414,10 +416,16 @@ class _VideoCursor extends CustomPainter {
       ..lineTo(5.6, 8.7)
       ..lineTo(9.7, 8.7)
       ..close();
+
+  @override
+  void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.translate(hotspot.dx, hotspot.dy);
-    canvas.drawPath(arrow, Paint()..color = Colors.white);
-    canvas.drawPath(arrow, Paint()
+    // Turn inward near the edges without shifting the click point.
+    canvas.scale(hotspot.dx > size.width - 11 ? -1.0 : 1.0,
+        hotspot.dy > size.height - 15 ? -1.0 : 1.0);
+    canvas.drawPath(_arrow, Paint()..color = Colors.white);
+    canvas.drawPath(_arrow, Paint()
       ..color = Colors.black
       ..style = PaintingStyle.stroke
       ..strokeJoin = StrokeJoin.round
@@ -427,7 +435,7 @@ class _VideoCursor extends CustomPainter {
 
   @override
   bool shouldRepaint(_VideoCursor oldDelegate) =>
-      desktop != oldDelegate.desktop || position != oldDelegate.position;
+      hotspot != oldDelegate.hotspot;
 }
 
 class _VideoRequiresWiFi extends StatelessWidget {
@@ -456,6 +464,45 @@ class _VideoRequiresWiFi extends StatelessWidget {
                   style: PT.display(10).copyWith(color: Colors.white)),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The platform view stays mounted across zoom, rotation and stream changes.
+class PreviewViewport extends StatelessWidget {
+  const PreviewViewport({
+    super.key,
+    required this.player,
+    required this.pointer,
+    required this.aspect,
+    required this.magnified,
+  });
+
+  final Widget player;
+  final (int, int) pointer;
+  final double aspect;
+  final bool magnified;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final (x, y) = pointer;
+    final visible = x < 65535 && y < 65535;
+    return LayoutBuilder(
+      builder: (context, box) => TweenAnimationBuilder<double>(
+        tween: Tween(end: magnified ? DesktopVideo.magnification : 1.0),
+        duration: reduced ? Duration.zero : PrismMotion.zoom,
+        curve: PrismMotion.glide,
+        child: player,
+        builder: (_, scale, surface) => DesktopVideo.zoomViewport(
+          child: surface!,
+          viewport: box.biggest,
+          desktop: Size(aspect, 1),
+          cursor: visible ? Offset(x / 65534, y / 65534) : const Offset(.5, .5),
+          drawCursor: visible,
+          scale: scale,
         ),
       ),
     );

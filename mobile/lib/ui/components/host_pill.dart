@@ -97,13 +97,13 @@ class HostPill extends StatelessWidget {
                 children: <Widget>[
                   Flexible(
                       child: AnimatedSize(
-                    duration: const Duration(milliseconds: 450),
-                    curve: Curves.easeOutBack,
+                    duration: PrismMotion.release,
+                    curve: PrismMotion.glide,
                     alignment: Alignment.centerLeft,
                     child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 460),
+                      duration: PrismMotion.release,
                       reverseDuration: const Duration(milliseconds: 320),
-                      switchInCurve: Curves.easeOutBack,
+                      switchInCurve: PrismMotion.glide,
                       switchOutCurve: Curves.easeOut,
                       layoutBuilder: (current, previous) => Stack(
                         alignment: Alignment.centerLeft,
@@ -272,8 +272,8 @@ class _PressableState extends State<_Pressable> {
       onPointerCancel: (_) => _set(false),
       child: AnimatedScale(
         scale: _down ? 0.96 : 1,
-        duration: Duration(milliseconds: _down ? 120 : 380),
-        curve: _down ? Curves.easeOut : Curves.easeOutBack,
+        duration: _down ? PrismMotion.touch : PrismMotion.release,
+        curve: _down ? PrismMotion.glide : PrismMotion.settle,
         child: widget.child,
       ),
     );

@@ -400,7 +400,7 @@ class _KeysViewState extends State<KeysView> {
           TweenAnimationBuilder<double>(
             key: ValueKey<int>(r.id),
             tween: Tween<double>(begin: 0, end: 1),
-            duration: const Duration(milliseconds: 380),
+            duration: PrismMotion.release,
             curve: Curves.easeOutCubic,
             builder: (context, v, child) => Opacity(
               opacity: v,
@@ -465,7 +465,7 @@ class _StreamChar extends StatelessWidget {
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
       duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutBack,
+      curve: PrismMotion.glide,
       builder: (context, v, child) => Opacity(
         opacity: v.clamp(0.0, 1.0),
         child: Transform.translate(offset: Offset(0, 7 * (1 - v)), child: child),

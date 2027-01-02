@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
@@ -95,7 +96,18 @@ class SpectralController extends ChangeNotifier {
   final SpringValue _idle = SpringValue(1, response: 0.9, damping: 1);
 
   /// Whether the sleeping glow shows when no finger is down.
-  bool idleGlow = true;
+  bool _idleGlow = true;
+  bool get idleGlow => _idleGlow;
+  set idleGlow(bool value) {
+    if (value == _idleGlow) return;
+    _idleGlow = value;
+    _wake?.call();
+  }
+
+  VoidCallback? _wake;
+  double _blendRemaining = 0;
+  bool get _busy => _lights.isNotEmpty || _ripples.isNotEmpty ||
+      _sweep != null || !_edge.settled || !_idle.settled || _blendRemaining > 0;
 
   /// Reduced motion: no sweep, frozen swirl.
   bool reduceMotion = false;
@@ -105,11 +117,16 @@ class SpectralController extends ChangeNotifier {
   /// Cross-fades to a new spectrum (e.g. the next computer's).
   set spectrum(List<Color> colors) {
     if (colors.length < 4) return;
+    if (listEquals(_target, colors)) return;
     _target = List<Color>.of(colors);
+    _blendRemaining = 1.2;
+    _wake?.call();
   }
 
   /// Replace the set of lights. Lights missing from [lights] fade out.
   void setLights(List<SpectralLight> lights) {
+    if (lights.isEmpty && _lights.isEmpty) return;
+    _wake?.call();
     final seen = <int>{};
     for (final l in lights.take(maxLights)) {
       seen.add(l.id);
@@ -133,6 +150,7 @@ class SpectralController extends ChangeNotifier {
 
   /// Tap ripple: a spectral ring that blooms from [at].
   void ripple(Offset at) {
+    _wake?.call();
     if (_ripples.length >= maxRipples) _ripples.removeAt(0);
     _ripples.add(_Ripple(at, (_seq++) % 4));
   }
@@ -140,15 +158,19 @@ class SpectralController extends ChangeNotifier {
   /// Prism sweep across the pad. [dir] > 0 sweeps right to left.
   void sweep(int dir) {
     if (reduceMotion) return;
+    _wake?.call();
     _sweep = _Sweep(dir >= 0 ? 1 : -1);
   }
 
   /// Advance by [dt] seconds. Called by [SpectralField] each frame.
   void tick(double dt, Size size) {
     if (!reduceMotion) _time += dt;
-    final k = 1 - math.exp(-dt * 4);
-    for (var i = 0; i < 4; i++) {
-      _current[i] = Color.lerp(_current[i], _target[i], k)!;
+    if (_blendRemaining > 0) {
+      _blendRemaining -= dt;
+      final k = _blendRemaining <= 0 ? 1.0 : 1 - math.exp(-dt * 5);
+      for (var i = 0; i < 4; i++) {
+        _current[i] = Color.lerp(_current[i], _target[i], k)!;
+      }
     }
     final dead = <int>[];
     var fx = 0.0, fy = 0.0, fw = 0.0;
@@ -241,6 +263,24 @@ class _SpectralFieldState extends State<SpectralField>
         _shader = p.fragmentShader();
       });
     });
+    widget.controller._wake = _wake;
+    _wake();
+  }
+
+  @override
+  void didUpdateWidget(SpectralField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.controller != oldWidget.controller) {
+      if (oldWidget.controller._wake == _wake) oldWidget.controller._wake = null;
+      widget.controller._wake = _wake;
+      widget.controller.reduceMotion = MediaQuery.disableAnimationsOf(context);
+      _wake();
+    }
+  }
+
+  void _wake() {
+    if (_ticker.isActive) return;
+    _last = Duration.zero;
     _ticker.start();
   }
 
@@ -256,10 +296,12 @@ class _SpectralFieldState extends State<SpectralField>
     _last = elapsed;
     if (dt <= 0 || dt > 0.1) dt = 1 / 60;
     widget.controller.tick(dt, _size);
+    if (!widget.controller._busy) _ticker.stop();
   }
 
   @override
   void dispose() {
+    if (widget.controller._wake == _wake) widget.controller._wake = null;
     _ticker.dispose();
     _shader?.dispose();
     super.dispose();

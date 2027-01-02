@@ -60,10 +60,8 @@ class ScreenVideo {
           'width': dimensions.$1,
           'height': dimensions.$2,
           'fps': 60,
-          if (magnified) ...{
-            'magnified': true,
-            'separatePointer': true,
-          },
+          'separatePointer': true,
+          if (magnified) 'magnified': true,
         },
       });
       final pairedKey = SecretKey(host.key);
@@ -107,7 +105,7 @@ class ScreenVideo {
         final sample = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
         if (sample.isNotEmpty && sample[0] == 1) {
           await onAudio(Uint8List.sublistView(sample, 1));
-        } else if (magnified && sample.isNotEmpty && sample[0] == 2) {
+        } else if (dimensions != null && sample.isNotEmpty && sample[0] == 2) {
           if (sample.length <= 5) {
             throw const FormatException('Invalid preview pointer frame');
           }

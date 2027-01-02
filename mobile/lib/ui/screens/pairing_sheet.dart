@@ -84,8 +84,8 @@ Future<PairedHost?> showPairingSheet(
     PageRouteBuilder<PairedHost>(
       opaque: false,
       barrierColor: const Color(0x8C000000),
-      transitionDuration: const Duration(milliseconds: 620),
-      reverseTransitionDuration: const Duration(milliseconds: 360),
+      transitionDuration: PrismMotion.sheet,
+      reverseTransitionDuration: PrismMotion.dismiss,
       pageBuilder: (context, animation, secondary) => PairingSheet(target: target),
       transitionsBuilder: (context, animation, secondary, child) {
         final reduce = MediaQuery.disableAnimationsOf(context);
@@ -167,6 +167,7 @@ class _PairingSheetState extends State<PairingSheet>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduce = MediaQuery.disableAnimationsOf(context);
+    _wake();
     if (_s == null) {
       _s = AirWandScope.of(context);
       _start();
@@ -190,7 +191,14 @@ class _PairingSheetState extends State<PairingSheet>
     _session = null;
   }
 
+  void _wake() {
+    if (_ticker.isActive) return;
+    _last = Duration.zero;
+    _ticker.start();
+  }
+
   void _start() {
+    _wake();
     final s = _s;
     if (s == null) return;
     _disposeSession();
@@ -224,6 +232,7 @@ class _PairingSheetState extends State<PairingSheet>
       setState(() {});
       return;
     }
+    _wake();
     final was = _phase;
     _phase = phase;
     switch (phase) {
@@ -259,7 +268,13 @@ class _PairingSheetState extends State<PairingSheet>
     var dt = (elapsed - _last).inMicroseconds / 1e6;
     _last = elapsed;
     if (dt <= 0 || dt > 0.1) dt = 1 / 60;
-    _t += dt;
+    final moving = !_glow.settled || !_okMix.settled || !_check.settled ||
+        (_codeAge >= 0 && _codeAge < .5) || _digits.any((d) => !d.settled);
+    if (!moving && (_reduce || _phase == PairingPhase.failed)) {
+      _ticker.stop();
+      return;
+    }
+    if (!_reduce) _t += dt;
     if (_codeAge >= 0) {
       _codeAge += dt;
       for (var i = 0; i < 6; i++) {
